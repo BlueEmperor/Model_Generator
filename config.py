@@ -5,6 +5,15 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 ASSETS_DIR = ROOT / "assets"  # un dossier par objet : son contenu est l'état de la pipeline
 
+# --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---
+AGY = "agy"
+CHROME = "google-chrome"
+CHROME_PORT = 9222
+CHROME_PROFILE = Path.home() / ".chrome-flow-profile"  # connecté au compte Google
+IMAGE_MODELS = ["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite"]  # libellés de Flow, du meilleur au moins bon : si le quota est épuisé, le suivant sert de repli
+PROPOSALS = 4  # images par objet, par défaut
+CUTOUT_MODEL = "birefnet-general-lite"  # la version complète dépasse les 8 Go de la carte graphique
+
 # --- Étape 2 : brut 3D (TRELLIS.2 sur Colab) ---
 COLAB_CLI = ["uvx", "--from", "google-colab-cli==0.8.1", "colab"]
 COLAB_NOTEBOOK = ROOT / "colab" / "colab_trellis2.ipynb"

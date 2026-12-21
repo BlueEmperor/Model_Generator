@@ -16,7 +16,7 @@ Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite s
 ## 1. L'image « héros » (2D)
 
 - **Les idées** : le CLI **Antigravity** de Google (un modèle de texte Gemini, sur le quota Google AI Pro) invente plusieurs idées pour l'objet : un titre, une courte description, une palette de couleurs.
-- **Les images** : un **Chrome** piloté automatiquement ouvre **Google Flow**. L'agent de Flow dessine une image par idée avec **Nano Banana 3**, toutes envoyées en un seul message. Les prompts visent une image facile à passer en 3D : vue de trois quarts, fond blanc, lumière plate sans ombres, matériaux mats, grandes formes lisibles, style « hard surface » (panneaux plans, arêtes chanfreinées).
+- **Les images** : un **Chrome** piloté automatiquement ouvre **Google Flow**. L'agent de Flow dessine une image par idée avec **Nano Banana 3**, toutes générées en même temps, chacune dans sa session. Les prompts visent une image facile à passer en 3D : vue de trois quarts, fond blanc, lumière plate sans ombres, matériaux mats, grandes formes lisibles, style « hard surface » (panneaux plans, arêtes chanfreinées).
 - **Le choix** : une galerie s'ouvre et tu choisis ton image préférée, ou tu redemandes une série avec un sujet modifié.
 - **Le détourage** : **BiRefNet**, un modèle de détourage qui tourne sur la carte graphique, enlève le fond de l'image choisie.
 

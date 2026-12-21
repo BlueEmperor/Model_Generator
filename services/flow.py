@@ -1,0 +1,318 @@
+"""Images avec l'agent de Google Flow, dans un Chrome dédié piloté par Playwright (fenêtre réduite).
+
+Pas de `locator.click()`, qui ramène la fenêtre devant : `dispatch_event("click")` partout, sauf pour importer un fichier.
+"""
+
+import io
+import itertools
+import os
+import re
+import subprocess
+import time
+import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from PIL import Image
+from playwright.sync_api import Browser, Error, Page, sync_playwright
+
+import config
+
+URL = "https://flow.google.com/"
+CDP = f"http://127.0.0.1:{config.CHROME_PORT}"
+LOGIN_MAX_WAIT_S = 300
+IMAGES_MAX_WAIT_S = 180  # une image arrive environ 25 s après l'envoi, même avec plusieurs sessions en parallèle
+ANSWER_MAX_WAIT_S = 20  # la génération démarre environ 7 s après la réponse
+
+PROMPT_BOX = "flow-base-prompt-box"
+PANEL = "flow-agent-panel"
+OVERLAY = ".cdk-overlay-container"
+
+
+@contextmanager
+def open_page() -> Iterator[Page]:
+    """Un onglet Flow connecté au compte Google, dans une fenêtre réduite, fermé à la fin."""
+    _start_chrome()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.connect_over_cdp(CDP)
+        page = _new_tab(browser)
+        try:
+            yield page
+        finally:
+            page.close()
+
+
+def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[str]) -> Iterator[tuple[int, Image.Image]]:
+    """Une image carrée par demande (prompt, images jointes) : (indice de la demande, image), dès qu'elle est prête.
+
+    Un projet Flow neuf, puis une session de l'agent par demande : elles génèrent en parallèle. Flow peut en oublier.
+    `models` : le modèle voulu, puis ceux de repli si son quota est épuisé. Les images jointes ont des noms distincts.
+    """
+    _new_project(page)
+    _image_settings(page, models[0])
+    files = list(dict.fromkeys(file for _, references in requests for file in references))
+    if files:
+        _upload(page, files)
+    for prompt, references in requests:
+        _new_session(page)
+        for reference in references:
+            _attach(page, reference.name)
+        _send(page, _message(prompt, bool(references)))
+    yield from _collect(page, [prompt for prompt, _ in requests], models[1:], imported=len(files))
+
+
+def _start_chrome() -> None:
+    if _chrome_ready():
+        return
+    print("[FLOW] Lancement de Chrome (profil dédié à Flow)...")
+    subprocess.Popen(
+        [
+            config.CHROME, f"--remote-debugging-port={config.CHROME_PORT}", f"--user-data-dir={config.CHROME_PROFILE}",
+            "--no-first-run", "--no-default-browser-check", "--no-startup-window",
+            # Sans ces options, Chrome ne dessine plus une fenêtre cachée et la page se fige.
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
+            *(["--ozone-platform=x11"] if os.environ.get("DISPLAY") else []),  # même problème sous Wayland
+        ],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    deadline = time.monotonic() + 20
+    while not _chrome_ready():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Chrome ne répond pas sur le port {config.CHROME_PORT}.")
+        time.sleep(0.3)
+
+
+def _chrome_ready() -> bool:
+    try:
+        with urllib.request.urlopen(f"{CDP}/json/version", timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _new_tab(browser: Browser) -> Page:
+    # --start-minimized est ignoré sous Linux ; une fenêtre créée réduite par CDP ne prend pas le focus.
+    with browser.contexts[0].expect_page() as created:
+        browser.new_browser_cdp_session().send(
+            "Target.createTarget", {"url": URL, "newWindow": True, "background": True, "windowState": "minimized"}
+        )
+    page = created.value
+    page.wait_for_load_state("domcontentloaded")
+    return page
+
+
+def _new_project(page: Page) -> None:
+    page.goto(URL, wait_until="domcontentloaded")
+    new_project = page.locator("button.projects-grid-new-project-button").first
+    deadline = time.monotonic() + LOGIN_MAX_WAIT_S
+    warned = False
+    while not new_project.is_visible():
+        if not warned and ("accounts.google.com" in page.url or "/about" in page.url):
+            print("[FLOW] Connexion Google nécessaire : connecte-toi dans la fenêtre Chrome, la suite est automatique.")
+            _show_window(page)
+            warned = True
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Accueil de Flow inaccessible ({page.url}).")
+        page.wait_for_timeout(500)
+    new_project.dispatch_event("click")
+    page.wait_for_url("**/project/**")
+    # Le panneau latéral garde l'état du projet précédent.
+    opened = page.locator(_button("right_panel_close"))
+    closed = page.locator("button:has(mat-icon:text-is('right_panel_open'))")
+    switch = page.locator(f"{PROMPT_BOX} button.switch")  # panneau fermé : mode agent, sans lequel il ne s'ouvre pas
+    opened.or_(closed).or_(switch).first.wait_for()
+    if not opened.is_visible():
+        if switch.get_attribute("aria-pressed") != "true":
+            switch.dispatch_event("click")
+        closed.first.dispatch_event("click")
+        opened.wait_for()
+
+
+def _button(icon: str) -> str:
+    """Un bouton du panneau latéral, par son icône : les libellés dépendent de la langue."""
+    return f"{PANEL} button:has(mat-icon:text-is('{icon}'))"
+
+
+def _show_window(page: Page) -> None:
+    session = page.context.new_cdp_session(page)
+    window = session.send("Browser.getWindowForTarget")["windowId"]
+    session.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
+    page.bring_to_front()
+
+
+def _image_settings(page: Page, model: str) -> None:
+    """Réglages d'image de l'agent, propres à chaque projet : modèle, format carré, une image par prompt."""
+    page.locator(_button("settings_2")).first.dispatch_event("click")
+    page.locator(f"{PANEL} button.image-defaults-row").first.dispatch_event("click")
+
+    # Fin de libellé exacte : « Nano Banana 2 » ne doit pas choisir « Nano Banana 2.1 ».
+    option = page.locator(f"{PANEL} label.radio-option", has_text=re.compile(rf"{re.escape(model)}\s*$")).first
+    option.dispatch_event("click")
+    page.locator(f"{PANEL} button.aspect-ratio-menu-trigger").first.dispatch_event("click")
+    page.locator(f"{OVERLAY} button[role=menuitemradio]", has_text=re.compile(r"^\s*1:1")).first.dispatch_event("click")
+    page.locator(f"{PANEL} button[role=radio]", has_text=re.compile(r"^\s*x1\s*$")).first.dispatch_event("click")
+
+    back = page.locator(_button("arrow_back")).first
+    for _ in range(2):  # réglages d'image → réglages de l'agent → projet
+        back.dispatch_event("click")
+        page.wait_for_timeout(500)
+
+
+def _upload(page: Page, files: list[Path]) -> None:
+    """Importe toutes les images dans le projet, en une fois. L'envoi continue en arrière-plan."""
+    page.locator(f"{PROMPT_BOX} button.add-menu-trigger").first.dispatch_event("click")
+    with page.expect_file_chooser() as chooser:
+        page.locator(f"{OVERLAY} button.sidebar-upload-btn").first.click()  # le sélecteur de fichiers exige un vrai clic
+    chooser.value.set_files(files)
+    page.locator(f"{OVERLAY} button.asset-item").first.wait_for()
+    page.keyboard.press("Escape")
+    page.locator(f"{OVERLAY} button.asset-item").first.wait_for(state="hidden")
+
+
+def _open_history(page: Page) -> None:
+    create = page.locator(f"{PANEL} button.create-session-button")
+    if not create.is_visible():
+        page.locator(_button("forum")).first.dispatch_event("click")
+        create.wait_for()
+
+
+def _new_session(page: Page) -> None:
+    _open_history(page)
+    create = page.locator(f"{PANEL} button.create-session-button")
+    create.dispatch_event("click")
+    create.wait_for(state="hidden")
+
+
+def _attach(page: Page, name: str) -> None:
+    """Joint au message une image déjà importée."""
+    items = page.locator(f"{OVERLAY} button.asset-item")
+    thumbnails = page.locator(f"{PROMPT_BOX} img")
+    before = thumbnails.count()
+    page.locator(f"{PROMPT_BOX} button.add-menu-trigger").first.dispatch_event("click")
+    page.locator(f"{OVERLAY} input.search-input").first.fill(name)  # sélectionne l'image ; un clic la désélectionnerait
+    selected = page.locator(f"{OVERLAY} button.asset-item-active", has_text=name, has_not=page.locator("mat-spinner"))
+    selected.wait_for(timeout=60_000)  # fin de son importation
+    page.locator(f"{OVERLAY} button.detail-add-to-prompt-btn:enabled").first.dispatch_event("click")
+    deadline = time.monotonic() + 20
+    while thumbnails.count() <= before:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Flow n'a pas joint l'image {name}.")
+        page.wait_for_timeout(50)
+    if items.count():
+        page.keyboard.press("Escape")
+    items.first.wait_for(state="hidden")
+
+
+def _message(prompt: str, with_references: bool) -> str:
+    return (
+        "Generate exactly 1 image now with the prompt below, verbatim: do not rewrite, shorten or extend it, "
+        "and do not ask questions."
+        + (" Give the attached images as references." if with_references else "")
+        + "\n\n" + prompt
+    )
+
+
+def _send(page: Page, message: str) -> None:
+    editor = page.locator(f"{PROMPT_BOX} div.ProseMirror").first
+    editor.focus()
+    for n, line in enumerate(message.split("\n")):
+        if n:
+            page.keyboard.press("Shift+Enter")
+        if line:
+            page.keyboard.insert_text(line)
+    page.locator(f"{PROMPT_BOX} button.generate-icon-button:enabled").first.press("Enter")  # ignore un clic JavaScript
+    editor.filter(has_text=re.compile(r"\S")).wait_for(state="hidden")  # un message non envoyé suivrait dans la session suivante
+
+
+def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int) -> Iterator[tuple[int, Image.Image]]:
+    """Rend chaque image dès qu'elle est prête, reliée à son prompt : elles arrivent dans le désordre."""
+    reuse_button = "button:has(mat-icon:text-is('redo'))"  # absent des images importées
+    ready = page.locator(f"flow-image-tile:has({reuse_button}) img.image[data-media-id][src]")
+    editor = page.locator(f"{PROMPT_BOX} div.ProseMirror").first
+    tiles = page.locator("flow-grid-tile-container")  # images importées, générées et en cours
+    turns = itertools.count()
+    answered: set[int] = set()  # sessions dont la question de quota a reçu une réponse
+    last_answer = time.monotonic()
+    seen: set[str] = set()
+    found: set[int] = set()
+    deadline = time.monotonic() + IMAGES_MAX_WAIT_S
+    while len(found) < len(prompts):
+        last_pass = time.monotonic() > deadline
+        # Par identifiant et non par position : une image qui arrive décale les autres.
+        for media_id, src in ready.evaluate_all("imgs => imgs.map(i => [i.dataset.mediaId, i.src])"):
+            if media_id in seen:
+                continue
+            try:
+                editor.fill("")
+                tile = page.locator(f"flow-image-tile:has(img[data-media-id='{media_id}'])")
+                tile.locator(reuse_button).first.dispatch_event("click")  # recopie le prompt de l'image dans l'éditeur
+                editor.filter(has_text=re.compile(r"\S")).wait_for(timeout=10_000)
+                n = _closest(editor.inner_text(), prompts)
+                image = None if n in found else _download(page, src)
+            except (Error, RuntimeError) as error:
+                print(f"[FLOW] Lecture d'une image à réessayer : {str(error).splitlines()[0]}")
+                continue
+            seen.add(media_id)
+            if image:
+                found.add(n)
+                yield n, image
+        if last_pass:
+            print(f"[FLOW] {len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}")
+            return
+        page.wait_for_timeout(500)
+        if tiles.count() - imported >= len(prompts):
+            continue  # toutes les générations ont démarré : plus aucune question à attendre
+        if len(answered) == len(prompts) and time.monotonic() > last_answer + ANSWER_MAX_WAIT_S:
+            answered.clear()  # une réponse est restée sans effet, ou le modèle de repli n'a plus de quota non plus
+        if len(answered) < len(prompts):
+            n = _open_session(page, next(turns), prompts)
+            if n is not None and n not in answered and _switch_model(page, fallbacks):
+                answered.add(n)
+                last_answer = time.monotonic()
+
+
+def _open_session(page: Page, turn: int, prompts: list[str]) -> int | None:
+    """Ouvre les sessions à tour de rôle : seule celle qui est ouverte montre sa question. Rend l'indice de son prompt."""
+    _open_history(page)
+    sessions = page.locator(f"{PANEL} button.session-item-button")
+    sessions.first.wait_for()
+    sessions.nth(turn % sessions.count()).dispatch_event("click")
+    page.wait_for_timeout(500)
+    text = " ".join(page.locator(PANEL).inner_text().split())
+    return next((n for n, prompt in enumerate(prompts) if " ".join(prompt.split()) in text), None)
+
+
+def _switch_model(page: Page, fallbacks: list[str]) -> bool:
+    """Quota insuffisant : l'agent ne génère rien et propose d'autres modèles. Choisit le premier de `fallbacks`.
+
+    False s'il n'y a pas de question.
+    """
+    options = page.locator("button.option-button:enabled")  # grisés une fois la réponse donnée
+    offered = options.all_inner_texts()
+    if not offered:
+        return False
+    for model in fallbacks:
+        option = options.filter(has_text=re.compile(rf"{re.escape(model)}\s*(prompt_suggestion)?\s*$"))  # texte de l'icône
+        if option.count():
+            print(f"[FLOW] Quota insuffisant, passage à {model}.", flush=True)
+            option.first.dispatch_event("click")
+            options.first.wait_for(state="hidden")
+            return True
+    choices = ", ".join(text.split("\n")[0] for text in offered)
+    raise RuntimeError(f"Flow attend une réponse et aucun modèle de repli n'est proposé ({choices}), voir {page.url}")
+
+
+def _closest(text: str, prompts: list[str]) -> int:
+    """Le prompt le plus proche, mot à mot : l'agent peut changer une ponctuation en le recopiant."""
+    words = text.split()
+    return max(range(len(prompts)), key=lambda n: SequenceMatcher(None, words, prompts[n].split(), autojunk=False).ratio())
+
+
+def _download(page: Page, src: str) -> Image.Image:
+    response = page.request.get(src.rsplit("=", 1)[0] + "=s0")  # =s0 : pleine résolution
+    if not response.ok:
+        raise RuntimeError(f"Téléchargement refusé par Flow (HTTP {response.status}).")
+    return Image.open(io.BytesIO(response.body())).convert("RGB")

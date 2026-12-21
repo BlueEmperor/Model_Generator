@@ -1,0 +1,13 @@
+[project]
+name = "model-generator-v2"
+version = "0.1.0"
+description = "D'une idée en mots à un modèle 3D propre."
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.5",
+    "onnxruntime-gpu[cuda,cudnn]>=1.24",
+    "pillow>=11",
+    "playwright>=1.49",
+    "rembg>=2.0.60",
+    "scipy>=1.18.1",
+]
