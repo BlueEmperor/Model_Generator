@@ -1,0 +1,122 @@
+"""Étape 4 sans agent ; le contrôle et le bac à sable utilisent les vrais Blender et bwrap : uv run python -m unittest discover tests"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+import check
+import config
+from services import blender
+from steps import clay, grid, pick_views, rebuild
+
+CUBE = """
+import bpy
+material = bpy.data.materials.new("rouge")
+material.use_nodes = True
+material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 0, 0, 1)
+bpy.ops.mesh.primitive_cube_add(size=1, location=({x}, 0, 0))
+bpy.context.object.name = "cube"
+bpy.context.object.data.materials.append(material)
+camera = bpy.data.objects.new("hero", bpy.data.cameras.new("hero"))
+camera.location, camera.rotation_euler = (0, -4, 0), (1.5707963, 0, 0)
+bpy.context.scene.collection.objects.link(camera)
+bpy.context.scene.camera = camera
+"""
+EMPTY = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\n"
+EXPORT = "import sys\nbpy.ops.export_scene.gltf(filepath=sys.argv[-1])\n"
+
+
+class Etape4(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.asset = Path(folder.name) / "cube"
+        (self.asset / "rebuild").mkdir(parents=True)
+        Image.new("RGBA", (64, 64), "red").save(self.asset / "hero_cut.png")
+        for target in (patch("builtins.print"), patch.object(config, "CLAY_SIZE", 256)):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def test_controle(self):
+        """Un brut cubique, une reconstruction décalée d'un vingtième vers +X."""
+        raw = self.asset / "trellis" / "trellis2_1024" / "raw.glb"
+        raw.parent.mkdir(parents=True)
+        build, views = self.asset / "rebuild" / "build.py", self.asset / "views"
+        build.write_text(EMPTY + CUBE.format(x=0) + EXPORT)
+        blender.run(build, raw)
+        views.mkdir()
+        blender.run(clay.SCRIPT, raw, views, 0, config.CLAY_SIZE, views / "cameras.json")
+        for view in pick_views.VIEWS:
+            (views / f"clay_{view}.png").copy(views / f"{view}.png")
+        Image.new("RGB", (64, 64), "white").save(self.asset / "hero.png")
+
+        build.write_text(CUBE.format(x=0.05))
+        folder = check.check(self.asset)
+        self.assertEqual(folder.name, "001")
+        measures = json.loads((folder / "measures.json").read_text())
+        self.assertEqual(measures["triangles"], 12)
+        self.assertEqual(measures["pieces_non_etanches"], {})
+        self.assertAlmostEqual(measures["silhouettes"]["left"], 1, delta=0.02)
+        self.assertAlmostEqual(measures["silhouettes"]["front"], 0.95 / 1.05, delta=0.02)
+        self.assertLess(measures["asymetrie_modele"]["p95"], 0.1)  # symétrique autour de son propre milieu
+        self.assertAlmostEqual(measures["distance_modele_vers_brut"]["p95"], 5, delta=0.2)
+        with Image.open(folder / "render_front.png") as image:
+            r, g, b, a = image.getpixel((128, 128))
+            self.assertTrue(r > 100 and g < 60 and b < 60 and a == 255)  # l'aplat du matériau, lu dans la texture
+
+        build.write_text("raise ValueError('boum')")
+        with self.assertRaisesRegex(RuntimeError, "boum"):
+            check.check(self.asset)
+        self.assertEqual([p.name for p in check.passes(self.asset)], ["001"])  # une passe ratée n'apparaît pas
+
+    def step(self, writes, code=0):
+        def fake_agent(asset, prompt):
+            self.assertIn(str(asset), prompt)
+            for name in writes:
+                (asset / "rebuild" / name).write_text("ok")
+            return code
+
+        def fake_check(asset):
+            (asset / "model.glb").write_text("modèle")
+            return asset
+
+        with patch.object(rebuild, "run_agent", fake_agent), patch.object(check, "check", fake_check), patch.object(grid, "done", return_value=True):
+            rebuild.run([self.asset])
+        return rebuild.done(self.asset)
+
+    def test_etape(self):
+        self.assertFalse(self.step(["report.md"], code=1))  # quota épuisé
+        self.assertFalse(self.step([]))  # arrêté sans rapport ; celui de l'essai précédent ne compte pas
+        self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
+
+    def test_vues_manquantes(self):
+        with patch.object(rebuild, "run_agent") as agent:
+            rebuild.run([self.asset])
+        agent.assert_not_called()
+
+    def test_bac_a_sable(self):
+        """L'agent lit les consignes et ses références, rien d'autre, et n'écrit que dans rebuild/."""
+        (self.asset / "proposals").mkdir()
+        neighbour = self.asset.with_name("autre_objet")
+        neighbour.mkdir()
+        script = f"""
+            test -r {rebuild.GUIDES}/reconstruction.md && test -r hero_cut.png || exit 1
+            for hidden in proposals {neighbour} {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
+                test -e $hidden && exit 2
+            done
+            for forbidden in hero_cut.png {config.ROOT}/config.py {config.ROOT}/nouveau; do
+                touch $forbidden 2> /dev/null && exit 3
+            done
+            blender -b --version > rebuild/version.txt
+        """
+        with patch.dict(config.AGENTS, {"test": ["bash", "-c"]}), patch.object(config, "AGENT", "test"):
+            self.assertEqual(rebuild.run_agent(self.asset, script), 0)
+        self.assertIn("Blender", (self.asset / "rebuild" / "version.txt").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

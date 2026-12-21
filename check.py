@@ -1,0 +1,96 @@
+"""Contrôle d'une reconstruction, lancé par l'agent à chaque passe : python check.py <dossier de l'objet>
+
+Exécute rebuild/build.py dans Blender et range le résultat dans rebuild/passes/NN/ : modèle, rendus, planches et mesures.
+"""
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+import config
+from services import blender
+from steps import grid, trellis
+
+SCRIPT = config.ROOT / "blender_scripts" / "check_rebuild.py"
+PANEL = 1000  # largeur d'un panneau de planche, en pixels
+CAPTION = 50
+
+
+def passes(asset: Path) -> list[Path]:
+    return sorted((asset / "rebuild" / "passes").glob("[0-9][0-9][0-9]"))
+
+
+def check(asset: Path) -> Path:
+    """Rend le dossier de la nouvelle passe ; il n'apparaît qu'une fois complet."""
+    views, build = asset / "views", asset / "rebuild" / "build.py"
+    last = passes(asset)
+    folder = asset / "rebuild" / "passes" / f"{int(last[-1].name) + 1 if last else 1:03d}"
+    partial = folder.with_name("en_cours")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    shutil.copyfile(build, partial / "build.py")
+    blender.run(SCRIPT, build, trellis.raw_glb(asset), views / "cameras.json", asset / "hero.png", partial, config.CLAY_SIZE)
+
+    measures = json.loads((partial / "measures.json").read_text())
+    silhouettes = measures["silhouettes"] = {}
+    for view, camera in json.loads((views / "cameras.json").read_text())["views"].items():
+        clay, painted = _rgb(views / f"clay_{view}.png"), _rgb(views / f"{view}.png")
+        model, mask = _render(partial / f"render_{view}.png")
+        difference, silhouettes[view] = _difference(clay.convert("L").point(lambda v: 255 if v < 240 else 0), mask)
+        box = grid.object_box(ImageChops.darker(clay, difference))  # assez large pour le brut et pour le modèle
+        panels = [grid.ruled(image.resize(clay.size), camera, box) for image in (painted, model, difference)]
+        captions = [f"{view} : vue Flow", "reconstruction", f"brut / reconstruction : {silhouettes[view]}"]
+        _sheet(panels, captions).save(partial / f"sheet_{view}.png")
+
+    with Image.open(asset / "hero_cut.png") as image:
+        hero_mask = image.convert("RGBA").getchannel("A").point(lambda v: 255 if v > 127 else 0)
+    model, mask = _render(partial / "render_hero.png")
+    raw, raw_mask = _render(partial / "raw_hero.png")
+    difference, silhouettes["hero"] = _difference(hero_mask.resize(mask.size), mask)
+    _, silhouettes["hero_brut"] = _difference(hero_mask.resize(mask.size), raw_mask)
+    captions = ["hero.png", "reconstruction", f"hero.png / reconstruction : {silhouettes['hero']}", f"brut vu par scene.camera : {silhouettes['hero_brut']}"]
+    _sheet([_rgb(asset / "hero.png"), model, difference, raw], captions).save(partial / "sheet_hero.png")
+
+    (partial / "measures.json").write_text(json.dumps(measures, indent=1, ensure_ascii=False))
+    partial.rename(folder)
+    return folder
+
+
+def _rgb(path: Path) -> Image.Image:
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
+def _render(path: Path) -> tuple[Image.Image, Image.Image]:
+    """Le rendu sur fond blanc et sa silhouette."""
+    with Image.open(path) as image:
+        rgba = image.convert("RGBA")
+    mask = rgba.getchannel("A").point(lambda v: 255 if v > 127 else 0)
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba).convert("RGB"), mask
+
+
+def _difference(reference: Image.Image, model: Image.Image) -> tuple[Image.Image, float]:
+    """Gris : commun ; bleu : manque au modèle ; rouge : en trop. Et la part commune des deux silhouettes (1 = identiques)."""
+    common = ImageChops.multiply(reference, model)
+    image = Image.new("RGB", reference.size, "white")
+    for color, mask in (((40, 90, 230), reference), ((220, 40, 40), model), ((175, 175, 175), common)):
+        image.paste(color, mask=mask)
+    return image, round(common.histogram()[255] / max(1, ImageChops.lighter(reference, model).histogram()[255]), 3)
+
+
+def _sheet(panels: list[Image.Image], captions: list[str]) -> Image.Image:
+    panels = [panel.resize((PANEL, round(panel.height * PANEL / panel.width))) for panel in panels]
+    sheet = Image.new("RGB", (PANEL * len(panels), CAPTION + max(panel.height for panel in panels)), "white")
+    draw = ImageDraw.Draw(sheet)
+    for n, (panel, caption) in enumerate(zip(panels, captions)):
+        sheet.paste(panel, (n * PANEL, CAPTION))
+        draw.text((n * PANEL + 16, CAPTION // 2), caption, fill="black", font=ImageFont.load_default(28), anchor="lm")
+    return sheet
+
+
+if __name__ == "__main__":
+    done = check(Path(sys.argv[1]).resolve())
+    print(f"{done}\n{(done / 'measures.json').read_text()}")

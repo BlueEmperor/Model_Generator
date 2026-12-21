@@ -33,3 +33,16 @@ TRELLIS = {  # réglages envoyés au notebook dans job.json
 BLENDER = "blender"
 CLAY_SIZE = 2048  # côté des rendus argile, en pixels : la taille des images de Nano Banana 3
 VIEW_MIN_IOU = 0.95  # silhouette repeinte / rendu argile : une bonne vue dépasse 0,97, une vue déformée tombe vers 0,86
+
+# --- Étape 4 : reconstruction (un agent écrit le script Blender) ---
+AGENT = "codex"  # une clé de AGENTS
+# Leurs propres protections sont coupées : c'est services/sandbox.py qui les enferme. La consigne est ajoutée à la fin.
+AGENTS = {
+    "codex": ["codex", "exec", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=high", "--sandbox", "danger-full-access", "--subagents", "--skip-git-repo-check"],
+    "claude": ["claude", "--model", "opus", "--effort", "high", "--dangerously-skip-permissions", "-p"],
+    "agy": ["agy", "--effort", "high", "--dangerously-skip-permissions", "-p"],
+}
+CODEX_LOGIN = Path.home() / ".codex" / "auth.json"
+AGY_LOGIN = Path.home() / ".local" / "share" / "model_generator" / "agy"  # connexion dédiée, voir notes/decisions.md
+AGY_LOGIN_FILES = ["antigravity-unified-session", "antigravity-cli/antigravity-oauth-token-unified"]  # sans le reste du dossier : agy y garderait l'historique des objets précédents
+CLAUDE_LOGIN = Path.home() / ".claude" / ".credentials.json"

@@ -8,10 +8,10 @@ import unicodedata
 from pathlib import Path
 
 import config
-from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, trellis, views
+from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
 
 # Dans l'ordre. Chaque étape traite tous les objets d'un coup et saute ceux où elle est déjà faite.
-STEPS = [ideas, heroes, pick, cutout, trellis, clay, views, pick_views, grid]
+STEPS = [ideas, heroes, pick, cutout, trellis, clay, views, pick_views, grid, rebuild]
 
 
 def slugify(name: str) -> str:

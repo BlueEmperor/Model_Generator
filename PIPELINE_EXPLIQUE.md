@@ -44,6 +44,8 @@ Un agent IA (LLM) **reconstruit l'objet proprement dans Blender, par script**, e
 - il se contrôle avec des **planches de comparaison** (la vue Flow, sa reconstruction vue sous le même angle, et l'écart de silhouette avec le brut en rouge et bleu) et avec des **mesures** : nombre de triangles, étanchéité, symétrie, distance au brut ;
 - aux étapes clés, un **sous-agent critique indépendant** compare le modèle aux références et liste ce qui ne va pas.
 
+L'agent travaille enfermé : il ne voit que les références de son objet et n'écrit que dans un dossier à part, vide au départ.
+
 On obtient un modèle propre avec une texture en aplats de couleur.
 
 

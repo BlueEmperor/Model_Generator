@@ -29,13 +29,13 @@ def run(assets: list[Path]) -> None:
                 clay = image.convert("RGB")
             with Image.open(folder / f"{view}.png") as image:
                 painted = image.convert("RGB").resize(clay.size)
-            box = _object_box(clay)  # même cadrage pour les deux images : elles se superposent
+            box = object_box(clay)  # même cadrage pour les deux images : elles se superposent
             save_png(ruled(clay, camera, box), folder / "grid" / f"clay_{view}.png")
             save_png(ruled(painted, camera, box), folder / "grid" / f"{view}.png")
         print(f"[GRILLE] {asset.name} : vues graduées prêtes dans views/grid/.")
 
 
-def _object_box(clay: Image.Image) -> tuple[int, int, int, int]:
+def object_box(clay: Image.Image) -> tuple[int, int, int, int]:
     # Seuil : le tramage de Blender laisse des pixels presque blancs dans le fond.
     left, top, right, bottom = clay.convert("L").point(lambda v: 255 if v < 240 else 0).getbbox()
     pad = clay.width // 25
