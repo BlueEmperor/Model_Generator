@@ -34,6 +34,7 @@ def run(assets: list[Path]) -> None:
         config.COLAB_NOTEBOOK,
         uploads={config.HF_TOKEN_FILE: "/content/hf_cache/token"},  # fichier plutôt que --env, gardé en clair dans l'historique du CLI
         drive_check=f"/content/drive/MyDrive/{config.DRIVE_ROOT}/inbox",
+        variables={"ONLY_ASSETS": [a.name for a in todo]},  # sinon le notebook traite aussi les vieux jobs d'inbox/
     )
     for a in todo:
         _pull(a)

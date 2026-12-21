@@ -15,13 +15,15 @@ def _colab(*args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run([*config.COLAB_CLI, *args], text=True, **kwargs)
 
 
-def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str) -> None:
+def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str, variables: dict) -> None:
     """Loue un GPU, monte Drive, envoie `uploads` {local: distant}, exécute le notebook, puis rend la VM.
 
+    `variables` : variables Python définies avant la première cellule.
     `drive_check` : un dossier qui doit exister sur le Drive monté (sinon mauvais compte Google).
     """
     cells = json.loads(notebook.read_text(encoding="utf-8"))["cells"]
-    code = "\n\n".join("".join(c["source"]) for c in cells if c["cell_type"] == "code")
+    code = "".join(f"{name} = {value!r}\n" for name, value in variables.items())
+    code += "\n\n".join("".join(c["source"]) for c in cells if c["cell_type"] == "code")
     prepare = "import os\n" + "".join(
         f"os.makedirs({str(Path(remote).parent)!r}, exist_ok=True)\n" for remote in uploads.values()
     ) + f"assert os.path.isdir({drive_check!r}), 'Drive non monté, ou compte Google différent de rclone'\n"
@@ -30,7 +32,8 @@ def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str) -> 
     try:
         print("[COLAB] Montage de Drive : valide l'autorisation dans le navigateur si elle est demandée.")
         _colab("drivemount", "-s", SESSION, timeout=300)
-        if _colab("exec", "-s", SESSION, input=prepare).returncode != 0:  # drivemount renvoie 0 même en échec
+        # timeout : après « Connection was lost », le CLI reste bloqué sans rendre la main
+        if _colab("exec", "-s", SESSION, input=prepare, timeout=300).returncode != 0:  # drivemount renvoie 0 même en échec
             raise RuntimeError("Préparation de la VM impossible (voir l'erreur ci-dessus).")
         for local, remote in uploads.items():
             _colab("upload", "-s", SESSION, str(local), remote, check=True, capture_output=True)
