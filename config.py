@@ -28,3 +28,8 @@ TRELLIS = {  # réglages envoyés au notebook dans job.json
     "decimation_target": 1_000_000,
     "texture_size": 4096,
 }
+
+# --- Étape 3 : vues de détail (rendus argile par Blender, repeints par Google Flow) ---
+BLENDER = "blender"
+CLAY_SIZE = 2048  # côté des rendus argile, en pixels : la taille des images de Nano Banana 3
+VIEW_MIN_IOU = 0.95  # silhouette repeinte / rendu argile : une bonne vue dépasse 0,97, une vue déformée tombe vers 0,86

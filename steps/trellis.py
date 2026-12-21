@@ -11,7 +11,12 @@ DRIVE = f"{config.DRIVE_REMOTE}{config.DRIVE_ROOT}"
 
 
 def done(asset: Path) -> bool:
-    return any(asset.glob("trellis/*/raw.glb"))  # trellis2_1024/, ou trellis2_512/ après un manque de mémoire
+    return raw_glb(asset) is not None
+
+
+def raw_glb(asset: Path) -> Path | None:
+    # trellis2_1024/, ou trellis2_512/ après un manque de mémoire
+    return min(asset.glob("trellis/*/raw.glb"), default=None)
 
 
 def run(assets: list[Path]) -> None:
