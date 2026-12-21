@@ -1,0 +1,50 @@
+# La pipeline expliquée simplement
+
+On part d'une idée en mots et on arrive à un modèle 3D propre.
+
+## 0. Le lancement
+
+Tu lances un seul programme dans le terminal, qui te pose quelques questions :
+
+- quels objets créer ;
+- s'il faut joindre des images de référence ;
+- combien de propositions tu veux par objet ;
+- quel modèle d'image utiliser.
+
+Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite sur un objet, par exemple après une panne, il la saute.
+
+## 1. L'image « héros » (2D)
+
+- **Les idées** : le CLI **Antigravity** de Google (un modèle de texte Gemini, sur le quota Google AI Pro) invente plusieurs idées pour l'objet : un titre, une courte description, une palette de couleurs.
+- **Les images** : un **Chrome** piloté automatiquement ouvre **Google Flow**. L'agent de Flow dessine une image par idée avec **Nano Banana 3**, toutes envoyées en un seul message. Les prompts visent une image facile à passer en 3D : vue de trois quarts, fond blanc, lumière plate sans ombres, matériaux mats, grandes formes lisibles, style « hard surface » (panneaux plans, arêtes chanfreinées).
+- **Le choix** : une galerie s'ouvre et tu choisis ton image préférée, ou tu redemandes une série avec un sujet modifié.
+- **Le détourage** : **BiRefNet**, un modèle de détourage qui tourne sur la carte graphique, enlève le fond de l'image choisie.
+
+## 2. Le brut 3D
+
+- Les héros partent sur **Google Drive** grâce à **rclone**.
+- Un notebook tourne sur un **GPU Colab** (une L4 ou une A100) avec **TRELLIS.2**, un modèle qui transforme une image en maillage 3D texturé (environ 1 million de faces, texture 4K).
+- Le résultat revient automatiquement sur la machine.
+
+Ce brut donne de **bonnes proportions**, mais ses détails sont flous ou faux. Il sert de base de forme, pas de modèle final.
+
+## 3. Les vues de détail
+
+- **Blender** rend le brut en gris neutre (« argile »), en vue orthographique, sous ses 6 faces : avant, arrière, côtés, dessus, dessous. Si TRELLIS a mal orienté l'objet, on lui indique où est vraiment l'avant.
+- Chaque rendu repart dans **Flow** avec le héros en référence. Flow le repeint en gardant la forme du rendu et en reprenant les couleurs et les détails du héros. L'arrière et le dessous, invisibles sur le héros, sont redessinés : Flow ne garde que le contour.
+- Une galerie fait choisir chaque vue. Elle prévient si Flow a trop déformé la silhouette.
+- Pour finir, chaque vue reçoit une **grille graduée** : on y lit directement la position et la taille de chaque détail.
+
+## 4. La reconstruction
+
+Un agent IA (LLM) **reconstruit l'objet proprement dans Blender, par script**, en suivant une procédure fixe :
+
+- les grandes formes viennent du brut 3D, les détails viennent du héros et des vues de Flow ;
+- il avance par passes : la silhouette d'abord, puis les formes secondaires, puis les détails et les couleurs ;
+- il se contrôle avec des **planches de comparaison** (la vue Flow, sa reconstruction vue sous le même angle, et l'écart de silhouette avec le brut en rouge et bleu) et avec des **mesures** : nombre de triangles, étanchéité, symétrie, distance au brut ;
+- aux étapes clés, un **sous-agent critique indépendant** compare le modèle aux références et liste ce qui ne va pas.
+
+On obtient un modèle propre avec une texture en aplats de couleur.
+
+
+**En une phrase** : Gemini invente l'objet, Nano Banana le dessine, TRELLIS.2 en tire un premier volume, Flow repeint ses six faces, puis un LLM le reconstruit proprement dans Blender.

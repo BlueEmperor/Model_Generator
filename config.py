@@ -1,0 +1,21 @@
+"""Tous les réglages de la pipeline, à un seul endroit."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+ASSETS_DIR = ROOT / "assets"  # un dossier par objet : son contenu est l'état de la pipeline
+
+# --- Étape 2 : brut 3D (TRELLIS.2 sur Colab) ---
+COLAB_CLI = ["uvx", "--from", "google-colab-cli==0.8.1", "colab"]
+COLAB_NOTEBOOK = ROOT / "colab" / "colab_trellis2.ipynb"
+COLAB_GPUS = ["L4", "A100"]  # par ordre de préférence
+GPU_RETRY_S = 300  # attente entre deux tours de demandes de GPU
+GPU_MAX_WAIT_S = 7200
+DRIVE_REMOTE = "gdrive:"  # remote rclone
+DRIVE_ROOT = "ModelGenerator_3D"  # doit être identique à DRIVE_ROOT dans le notebook
+HF_TOKEN_FILE = Path.home() / ".cache" / "huggingface" / "token"
+TRELLIS = {  # réglages envoyés au notebook dans job.json
+    "pipeline_type": "1024_cascade",
+    "decimation_target": 1_000_000,
+    "texture_size": 4096,
+}
