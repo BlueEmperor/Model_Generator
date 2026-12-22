@@ -25,7 +25,7 @@ from jobs import Queue
 from services import limits
 from snapshot import live, media, snapshot
 from state import card, hero_ready, title
-from steps import clay, pick, pick_views, rebuild
+from steps import clay, pick, pick_views, rebuild, trellis
 
 MAX_BODY = 500_000_000  # les images de référence
 queue = Queue()
@@ -244,8 +244,11 @@ class Handler(SimpleHTTPRequestHandler):
             elif parts[0] == "files" and len(parts) == 3:
                 path = media(projects.find(parts[1]))[parts[2]]
                 self._send(200, "image/webp", picture(path, path.stat().st_mtime_ns), "max-age=31536000, immutable")
-            elif parts[0] == "model" and len(parts) == 2:
-                self._file(projects.find(parts[1]) / "rebuild" / "model.glb")
+            elif parts[0] == "model" and len(parts) in (2, 3):  # le modèle livré, une passe, ou "raw"
+                asset = projects.find(parts[1])
+                models = {"": asset / "rebuild" / "model.glb", "raw": trellis.raw_glb(asset) or asset / "trellis" / "raw.glb"}
+                models |= {str(int(path.name)): path / "model.glb" for path in check.passes(asset)}
+                self._file(models[parts[2] if len(parts) == 3 else ""])
             else:
                 super().do_GET()
         except (KeyError, ValueError, FileNotFoundError):

@@ -41,7 +41,7 @@ function resultPanel(){
  if(!p)return `<p>${NO_PASS}</p>`
  return `<div class="actbody">
  <div class="viewport"><div class="floor"></div>${pic('r'+run.pass,'Dernier rendu')}${axes}
- ${run.model?btn('viewer','Box','Vue 3D','overlay'):''}${btn('image-r'+run.pass,'Maximize2','','overlay expand','Agrandir')}</div>
+ ${btn(run.model?'viewer':'viewer-'+run.pass,'Box','Vue 3D','overlay')}${btn('image-r'+run.pass,'Maximize2','','overlay expand','Agrandir')}</div>
  <div class="metrics"><h4>Dernière passe · ${pad(run.pass,3)}</h4><strong>${percent(p.score)}</strong><p>de recouvrement · ${integer(p.triangles)} triangles</p>
  <div class="row">${critiques.length?btn('critique','MessageSquareText',plural(critiques.length,'critique','critiques')):''}${report?btn('report','FileText','Rapport'):''}</div>
  ${btn('atelier','Columns2','Ouvrir l’Atelier','border')}</div></div>`

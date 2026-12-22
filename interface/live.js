@@ -149,23 +149,27 @@ async function attach({ references, changes, objects = [] }) {
   }
 }
 
-/** Les limites de l'abonnement, si elles sont dépliées : chaque lecture lance le CLI de l'agent, 5 minutes d'écart au moins. */
+/** Les limites de l'abonnement, si elles sont dépliées : relues toutes les 15 s, jamais deux lectures à la fois (chacune lance le CLI de l'agent). */
 const limits = {} // { fournisseur: { next, windows } } ; `windows` : null si la lecture a échoué
 async function loadLimits() {
   const { agent } = values()
   if (!agent || !$('.limits[open]') || document.hidden || Date.now() < limits[agent]?.next) return
-  const entry = (limits[agent] = { ...limits[agent], next: Date.now() + 300_000 })
+  const next = Date.now() + 15_000
+  const entry = (limits[agent] = { ...limits[agent], next: Infinity })
   try {
     const response = await fetch('limits?' + new URLSearchParams({ agent }))
     entry.windows = response.ok ? await response.json() : null
   } catch {
     entry.windows = null
   }
-  if (revision) revisionForm()
-  else redraw = true
+  entry.next = next
+  // Seulement ce bloc : tout redessiner fermerait une liste ouverte dans la fenêtre.
+  const block = (revision ? dialog : app).querySelector('.quotas')
+  if (block) block.outerHTML = quotas()
 }
-async function modelBytes(asset = data.asset) {
-  const response = await fetch('model/' + encodeURIComponent(asset.slug))
-  if (!response.ok) throw new Error('model.glb : ' + response.status)
+/** `which` : un numéro de passe ou 'raw' ; vide, le modèle livré. */
+async function modelBytes(asset = data.asset, which = '') {
+  const response = await fetch('model/' + encodeURIComponent(asset.slug) + (which && '/' + which))
+  if (!response.ok) throw new Error('GLB : ' + response.status)
   return response.arrayBuffer()
 }

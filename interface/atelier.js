@@ -37,7 +37,8 @@ function atelier() {
   return `<div class="atelier"><section class="studio">
  <div class="row atop"><h1>${safe(data.asset.name)}</h1>${btn('history', 'History', '', '', 'Historique')}<div class="grow"></div>
  ${btn('compare','Columns2','Comparer','border')}
- ${run.model ? btn('viewer', 'Box', 'Modèle 3D', 'border') + btn('download', 'Download', 'GLB', 'primary') : callout()}</div>
+ ${reference === 'raw' ? btn('viewer-raw', 'Box', 'Brut en 3D', 'border') : ''}${btn('viewer-' + shownPass, 'Box', 'Modèle 3D', 'border')}
+ ${run.model ? btn('download', 'Download', 'GLB', 'primary') : callout()}</div>
  <div class="compare" style="--at:${split}%">
  <div class="comphead">${listButton('reference', 'Référence à comparer', reference,
     references.map(([value, text]) => ({ value, text, icon: ic(value === 'hero' ? 'Image' : 'Box', 16) })),
@@ -100,23 +101,24 @@ function loadScript(src) {
   })
   return scripts[src]
 }
-/** Le modèle livré, ou le brut importé s'il est donné : { name, url }. */
-async function showModel(raw) {
+/** `which` : un numéro de passe ou 'raw' ; vide, le modèle livré. `file` : le brut importé, { name, url }. */
+async function showModel(which, file) {
+  const name = file?.name ?? (which === 'raw' ? 'Brut 3D' : which ? 'Passe ' + pad(which) : 'Modèle livré')
   popup(
-    `${safe(data.asset.name)} · ${raw ? safe(raw.name) : 'Modèle livré'}`,
-    `<div class="model"><p>Chargement du modèle…</p></div><div class="row vfoot">${btn('wire', 'Hexagon', 'Fil de fer', 'border', '', pressed(false))}${btn('center', 'Scan', 'Recentrer', 'border')}<div class="grow"></div>${raw ? '' : btn('download', 'Download', 'GLB', 'primary')}</div><p>Glisser pour tourner · Molette pour zoomer · Clic droit pour déplacer</p>`,
+    `${safe(data.asset.name)} · ${safe(name)}`,
+    `<div class="model"><p>Chargement du modèle…</p></div><div class="row vfoot">${btn('wire', 'Hexagon', 'Fil de fer', 'border', '', pressed(false))}${btn('center', 'Scan', 'Recentrer', 'border')}<div class="grow"></div>${which || file ? '' : btn('download', 'Download', 'GLB', 'primary')}</div><p>Glisser pour tourner · Molette pour zoomer · Clic droit pour déplacer</p>`,
     'wide',
   )
   const target = $('.model')
   try {
-    const [model] = await Promise.all([raw ? fetch(raw.url).then((r) => r.arrayBuffer()) : modelBytes(), loadScript('vendor/viewer.js')])
+    const [model] = await Promise.all([file ? fetch(file.url).then((r) => r.arrayBuffer()) : modelBytes(data.asset, which), loadScript('vendor/viewer.js')])
     if (!target.isConnected) return
     const created = await window.displayModel(target, model)
     if (target.isConnected) viewer = created
     else created.dispose()
   } catch (error) {
     console.error(error)
-    if (target.isConnected) target.innerHTML = raw ? '<p>Aperçu 3D indisponible</p>' : pic('r' + data.asset.run.pass) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
+    if (target.isConnected) target.innerHTML = file ? '<p>Aperçu 3D indisponible</p>' : pic(which === 'raw' ? 'raw' : 'r' + (which || data.asset.run.pass)) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
   }
 }
 async function downloadModel(asset=data.asset) {
@@ -209,8 +211,8 @@ const atelierActions={
  atelier(){dialog.close();location.hash='atelier'},
  pass:i=>openPass(+i),prev:()=>openPass(shownPass>1?shownPass-1:data.asset.passes.length),next:()=>openPass(shownPass<data.asset.passes.length?shownPass+1:1),
  split:value=>setSplit(+value),
- rawModel:()=>showModel(data.asset.run.raw),
- viewer:()=>data.asset.run.model?showModel():ACTIONS.image('r'+data.asset.run.pass),
+ rawModel:()=>showModel('', data.asset.run.raw),
+ viewer:which=>which||data.asset.run.model?showModel(which):ACTIONS.image('r'+data.asset.run.pass),
  download:()=>downloadModel(),
  wire(_,button){if(viewer)button.setAttribute('aria-pressed',viewer.wire())},
  center:()=>viewer?.reset(),

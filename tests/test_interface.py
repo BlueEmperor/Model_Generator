@@ -50,7 +50,7 @@ class Interface(unittest.TestCase):
             ...[...document.querySelectorAll('svg')].filter(svg => svg.textContent === 'undefined').map(svg => svg.parentElement.outerHTML),
         ]"""
         windows = [
-            "new", "files", "history", "critique", "gallery", "series", "faces", "stop", "restart", "viewer", "report", "compare", "projects", "newProject", "openFolder",
+            "new", "files", "history", "critique", "gallery", "series", "faces", "stop", "restart", "viewer", "viewer-raw", "viewer-1", "report", "compare", "projects", "newProject", "openFolder",
             "paths", "rename", "duplicate", "trash", "discard", "services", "importHero", "importRaw", "image-r1", *(f"{name}-{i}" for name in ("stepMenu", "rerun") for i in range(4)),
         ]
         self.open("multi")

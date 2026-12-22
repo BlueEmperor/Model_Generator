@@ -42,7 +42,7 @@ const QUESTIONS = {
 // Ce que la page ajoute à chaque étape : icône, réglages et bouton des trois premières.
 const STEP_UI = [
   { icon: 'Images', settings: ['model', 'count', 'cut'], action: 'gallery', actionLabel: 'Choisir le héros' },
-  { icon: 'Box', settings: ['gpu', 'quality', 'texture', 'faces'], action: 'image-raw', actionLabel: 'Voir le brut' },
+  { icon: 'Box', settings: ['gpu', 'quality', 'texture', 'faces'], action: 'viewer-raw', actionLabel: 'Voir le brut' },
   { icon: 'Scan', settings: ['clay', 'iou', 'autoViews'], action: 'faces', actionLabel: 'Vérifier les vues' },
   { icon: 'Boxes', settings: ['agent', 'agentModel', 'effort'] },
 ]
@@ -179,7 +179,7 @@ function fileList() {
   const files = [
     heroes.length && ['gallery', 'Images', 'proposals/', plural(heroes.length, 'image', 'images')],
     run.hero && ['image-hero', 'Image', 'hero_cut.png', 'Héros'],
-    images(1).length && ['image-raw', 'Box', 'trellis/', 'Aperçu'],
+    images(1).length && ['viewer-raw', 'Box', 'trellis/', 'Vue 3D'],
     images(2).length && ['faces', 'Images', 'views/', plural(images(2).length, 'vue', 'vues')],
     passes.length && ['atelier', 'History', 'rebuild/passes/', plural(passes.length, 'passe', 'passes')],
     critiques.length && ['critique', 'FileText', 'rebuild/critique_*.md', plural(critiques.length, 'critique', 'critiques')],
@@ -224,7 +224,7 @@ const interventions=()=>data.assets.filter(a=>!a.group&&!a.trashed&&['waiting','
 const has=(id,a=data.asset)=>!!id&&!a?.missing.includes(id)&&(DEMO||(id==='hero'?a.thumb:id) in a.media)
 const imageURL=(id,a=data.asset)=>a?.media[id]??`media/${id}.webp`
 function pic(id,alt='',a=data.asset){
- if(id==='hero'&&a?.thumb)id=a.thumb
+ if(id==='hero'&&a?.thumb&&!a.media.hero)id=a.thumb // détouré si possible, sinon la proposition choisie
  return has(id,a)?`<img draggable="false" src="${safe(imageURL(id,a))}" alt="${safe(alt)}">`:`<span class="missing">${ic('Image')}Image absente</span>`
 }
 const target=(a=data.asset)=>({project:a?.project??data.project,asset:a?.slug,run:a?.run.id})

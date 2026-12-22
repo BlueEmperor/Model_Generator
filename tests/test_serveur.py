@@ -107,6 +107,7 @@ def rebuild_run(assets):
         folder = a / "rebuild" / "passes" / "001"
         picture(folder / "render_hero.png", "red")
         (folder / "build.py").touch()
+        (folder / "model.glb").write_bytes(b"passe")
         (folder / "measures.json").write_text(json.dumps({{"silhouettes": {{"hero": 0.9}}, "triangles": 12, "pieces_non_etanches": {{}}}}))
         (a / "rebuild" / "model.glb").write_bytes(b"glTF")
 
@@ -196,10 +197,12 @@ class Serveur(unittest.TestCase):
     def job(self):
         return server.queue.job
 
+    used = 59
+
     def limits(self, agent):  # jamais les vrais CLI dans les tests
         if agent == "claude":
             raise RuntimeError("déconnecté")
-        return [{"name": "Semaine", "used": 59, "reset": None}]
+        return [{"name": "Semaine", "used": self.used, "reset": None}]
 
     def post(self, order, headers={}, **content):
         request = urllib.request.Request(self.url + "send/" + order, json.dumps(content).encode(), {"Content-Type": "application/json"} | headers)
@@ -547,11 +550,15 @@ class Serveur(unittest.TestCase):
         self.assertFalse(config.SETTINGS_FILE.exists())
         self.assertIn("n'existe pas", self.post("stop", asset="../..")["error"])
         self.assertIn("error", self.post("inconnu", asset=asset.name))
-        for path in (f"files/{asset.name}/..%2Fobjet.json", f"files/{asset.name}/ref-..%2Fobjet.json", "files/../x", f"model/{asset.name}", "../config.py", "%2e%2e/config.py", "files/absent/p1"):
+        for path in (f"files/{asset.name}/..%2Fobjet.json", f"files/{asset.name}/ref-..%2Fobjet.json", "files/../x", f"model/{asset.name}", f"model/{asset.name}/raw", f"model/{asset.name}/1", f"model/{asset.name}/..%2Fobjet.json", "../config.py", "%2e%2e/config.py", "files/absent/p1"):
             with self.assertRaises(urllib.error.HTTPError) as refused:
                 self.get(path)
             self.assertEqual(refused.exception.code, 404, path)
             refused.exception.close()
+        for path, file in (("", "rebuild/model.glb"), ("/raw", "trellis/trellis2_1024/raw.glb"), ("/2", "rebuild/passes/002/model.glb")):
+            (asset / file).parent.mkdir(parents=True, exist_ok=True)
+            (asset / file).write_text(file)
+            self.assertEqual(self.get(f"model/{asset.name}{path}").decode(), file)
 
     def test_page(self):
         """Dans un vrai Chrome : préparer, fermer, rouvrir, exécuter, arrêter et reprendre un objet, sans toucher aux autres."""
@@ -732,6 +739,7 @@ class Serveur(unittest.TestCase):
             pill("À valider")
             answer("reply-drive")
             expect(page.locator("#step2.live .pill")).to_have_text("À valider")
+            self.assertIn("/hero?", page.evaluate("pic('hero')"))  # le héros détouré, pas la proposition
             answer("face-left", "front")
             expect(page.locator(".live .notice")).to_contain_text("Garde celles")
             answer("redo-top", "views")
@@ -747,6 +755,9 @@ class Serveur(unittest.TestCase):
             expect(page.locator("#step3 .settingsGrid")).to_contain_text("GPT-6.3 Astra")
             page.click("#step3 .limits summary")
             expect(page.locator(".quotas")).to_contain_text("59 %")
+            self.used = 60
+            page.evaluate("{ const now = Date.now; Date.now = () => now() + 15_000 }")  # relues après 15 s
+            expect(page.locator(".quotas")).to_contain_text("60 %")
             self.assertTrue(page.evaluate("$('.limits').open"))  # redessiner ne la referme pas
             page.click("[data-a=gallery] >> nth=0")
             page.click("dialog [data-a=pick-2]")
