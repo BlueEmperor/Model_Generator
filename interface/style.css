@@ -1200,7 +1200,7 @@ figcaption .low {
 .welcome .primary svg { color: inherit }
 .creation { width: min(92vw, 620px) }
 .creation .dbody { padding-bottom: 0 }
-.creation .dfoot {
+:is(.creation, .import) .dfoot {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -1222,7 +1222,7 @@ figcaption .low {
   font-size: 12px;
   padding: 5px;
 }
-.object .remove { flex: none }
+.object .remove, .object small { flex: none }
 .remove:not(:disabled):hover { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent) }
 .remove:disabled { opacity: .3 }
 .references, .refstrip {
@@ -1272,7 +1272,7 @@ footer .online{font-weight:550}
 #toast{max-width:90vw;width:max-content;overflow-wrap:anywhere}
 .entry{gap:10px;grid-template-columns:75px 120px minmax(0,1fr)}
 .console > .row button{flex:none}
-.pipeline>.pipeline,.pipeline #app>.pipeline,#app>.pipeline{display:grid;grid-template-columns:var(--side) minmax(0,1fr)}
+#app>.pipeline{display:grid;grid-template-columns:var(--side) minmax(0,1fr)}
 .library{background:var(--bar);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px;padding:18px 15px 12px;overflow:hidden}
 .library>*{flex:none}
 .project{justify-content:start;padding:0 6px;color:var(--text);font-size:15px;letter-spacing:-.025em;font-weight:600}
@@ -1370,6 +1370,11 @@ footer .online{font-weight:550}
 #promptHint{margin-top:-10px;color:var(--warn)}
 .refEditor{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .refEditor button{height:47px}
+.import .upload{margin:12px 0}
+#importPreview.preview{min-height:0;height:min(26vh,240px)}
+#importPreview.preview img{width:100%;height:100%;object-fit:contain}
+#importPreview.model{height:min(38vh,340px)}
+#importNote:empty{display:none}
 .refEditor .upload{padding:10px 13px;font-size:13px;color:var(--muted)}
 .settingsGrid{padding:16px 0 0;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 24px}
 .setting{display:grid;align-content:start;gap:6px;color:var(--muted);font-size:13px;min-width:0}
@@ -1409,7 +1414,7 @@ main.suivi{background-image:radial-gradient(#93beb926 1px, transparent 1.1px);ba
 .nextJob{margin-top:12px;max-width:100%;height:auto;min-height:36px;white-space:normal;overflow-wrap:anywhere}
 /* Choix et comparaison */
 dialog{scroll-padding-block:74px}
-dialog.wide .dbody,dialog.creation .dbody{padding-bottom:0}
+dialog.wide .dbody,:is(.creation,.import) .dbody{padding-bottom:0}
 .dfoot,.vfoot,.reviews .row,.compareTools{flex-wrap:wrap}
 .dhead h2{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .tick {width:17px;height:17px;border-radius:4px;border:1px solid var(--dim);display:grid;place-items:center;flex:none}

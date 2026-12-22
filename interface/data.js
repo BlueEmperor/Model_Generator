@@ -56,18 +56,22 @@ const EXAMPLE = {
   trashed: false, // masqué de la bibliothèque
   thumb: 'p2', // clé de miniature locale, null si absente
   missing: [], // clés des images indisponibles pour cet objet
+  media: {}, // adresse des images importées, par clé ; les autres sont dans media/
   description: 'Un robot de combat jaune ocre, avec de longues jambes et deux canons latéraux.', // indépendante du titre
   references: [], // images dans l’ordre du prompt, chacune avec name et url locale
   version: 1, // numéro de version des résultats
   auto: [false, true, true, true], // lancement à la fin de l’étape précédente
   // heroes[].number identifie une proposition, image sa clé média, series sa série.
-  series: [], // séries avec id, description, references, count et mode d’origine
+  // Séries avec id, description, references, count, mode et model d’origine. Un héros importé a sa propre série :
+  // mode import, file = { name, url }, cut = vrai si l’image était déjà détourée.
+  series: [],
   // run.id identifie l’exécution à cibler. run.front est l’orientation validée.
   // steps[].status = draft, blocked, ready, queued, running, waiting, stopping, stopped, error ou done.
   // finished indexe aussi l’opération active dans tasks. reason décrit l’attente dans la file.
   // Ce qui a servi à fabriquer ce qui est affiché. Les réglages, eux, ne concernent que le prochain lancement.
   run: {
     id: 1, front: null,
+    raw: null, // { name, url } du GLB importé, null si le brut vient de TRELLIS
     hero: 2, // null tant qu'il n'est pas choisi
     imageModel: 'Nano Banana 3',
     agent: 'ChatGPT',
@@ -78,7 +82,7 @@ const EXAMPLE = {
     ended: null,
   },
   // Étape non terminée : `finished` = nombre de tâches faites, `question` = une clé de QUESTIONS si elle attend,
-  // `message` = ce qui s'est passé si elle est en erreur.
+  // `message` = ce qui s'est passé si elle est en erreur, `url` = le lien Google de la question drive.
   steps: [
     {
       name: 'Héros 2D',

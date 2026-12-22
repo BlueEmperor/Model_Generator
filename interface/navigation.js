@@ -39,7 +39,7 @@ function displayName(a){
  return data.assets.some(b=>!b.trashed&&b!==a&&a.project===b.project&&a.name===b.name)?`${a.name} · ${a.slug}`:a.name
 }
 function thumb(a){
- return `<span class="thumb">${a.thumb?pic(a.thumb):ic('Box',18)}</span>`
+ return `<span class="thumb">${a.thumb?pic(a.thumb,'',a):ic('Box',18)}</span>`
 }
 function operation(a){
  const i=liveStep(a)

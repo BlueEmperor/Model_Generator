@@ -100,22 +100,23 @@ function loadScript(src) {
   })
   return scripts[src]
 }
-async function showModel() {
+/** Le modèle livré, ou le brut importé s'il est donné : { name, url }. */
+async function showModel(raw) {
   popup(
-    `${safe(data.asset.name)} · Modèle livré`,
-    `<div class="model"><p>Chargement du modèle…</p></div><div class="row vfoot">${btn('wire', 'Hexagon', 'Fil de fer', 'border', '', pressed(false))}${btn('center', 'Scan', 'Recentrer', 'border')}<div class="grow"></div>${btn('download', 'Download', 'GLB', 'primary')}</div><p>Glisser pour tourner · Molette pour zoomer · Clic droit pour déplacer</p>`,
+    `${safe(data.asset.name)} · ${raw ? safe(raw.name) : 'Modèle livré'}`,
+    `<div class="model"><p>Chargement du modèle…</p></div><div class="row vfoot">${btn('wire', 'Hexagon', 'Fil de fer', 'border', '', pressed(false))}${btn('center', 'Scan', 'Recentrer', 'border')}<div class="grow"></div>${raw ? '' : btn('download', 'Download', 'GLB', 'primary')}</div><p>Glisser pour tourner · Molette pour zoomer · Clic droit pour déplacer</p>`,
     'wide',
   )
   const target = $('.model')
   try {
-    const [model] = await Promise.all([modelBytes(), loadScript('vendor/viewer.js')])
+    const [model] = await Promise.all([raw ? fetch(raw.url).then((r) => r.arrayBuffer()) : modelBytes(), loadScript('vendor/viewer.js')])
     if (!target.isConnected) return
     const created = await window.displayModel(target, model)
     if (target.isConnected) viewer = created
     else created.dispose()
   } catch (error) {
     console.error(error)
-    if (target.isConnected) target.innerHTML = pic('r' + data.asset.run.pass) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
+    if (target.isConnected) target.innerHTML = raw ? '<p>Aperçu 3D indisponible</p>' : pic('r' + data.asset.run.pass) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
   }
 }
 async function downloadModel(asset=data.asset) {
@@ -177,11 +178,11 @@ async function comparison(){
   const passPicker=listButton('pass'+i,'Passe '+label,pass,asset.passes.map((_,j)=>({value:j+1,text:'Passe '+pad(j+1)})),value=>{pair[i].pass=value;comparison()})
   const p=asset.passes[pass-1]
   return `<section><div class="row"><b>${label}</b>${assetPicker}${passPicker}</div>
-  <div class="model">${three?'<p>Chargement…</p>':pic('r'+pass)}</div>
+  <div class="model">${three?'<p>Chargement…</p>':pic('r'+pass,'',asset)}</div>
   <div class="row measures"><span>v${safe(asset.version)} · ${safe(asset.run.agent)}</span><b>${percent(p.score)}</b><span>${integer(p.triangles)} triangles</span>
   ${btn('sideMenu-'+i,'More','','border','Actions · '+label+' · '+asset.name+' · passe '+pass)}</div></section>`
  })
- const different=pair[0].asset.thumb!==pair[1].asset.thumb
+ const different=imageURL(pair[0].asset.thumb,pair[0].asset)!==imageURL(pair[1].asset.thumb,pair[1].asset)
  popup('Comparer deux résultats',`<div class="row compareTools">${toggle('models','Vue 3D',models)}${three?toggle('linked','Caméras liées',linked)+btn('recenter','Scan','','border','Recentrer'):''}</div>
  <div class="pair">${sides.join('')}</div>
  <p>${different?'Références différentes. Compare les scores avec prudence. ':''}${three?'Démo · Même GLB des deux côtés. Passe aux rendus pour voir les différences.':models?'GLB indisponible · Comparaison des rendus.':'Comparaison des rendus de chaque passe.'}</p>`,'duo')
@@ -208,6 +209,7 @@ const atelierActions={
  atelier(){dialog.close();location.hash='atelier'},
  pass:i=>openPass(+i),prev:()=>openPass(shownPass>1?shownPass-1:data.asset.passes.length),next:()=>openPass(shownPass<data.asset.passes.length?shownPass+1:1),
  split:value=>setSplit(+value),
+ rawModel:()=>showModel(data.asset.run.raw),
  viewer:()=>data.asset.run.model?showModel():ACTIONS.image('r'+data.asset.run.pass),
  download:()=>downloadModel(),
  wire(_,button){if(viewer)button.setAttribute('aria-pressed',viewer.wire())},

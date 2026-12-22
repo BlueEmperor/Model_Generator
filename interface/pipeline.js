@@ -7,7 +7,7 @@ function images(i){
   if(hero&&!first.includes(hero))first[3]=hero
   return first.map(h=>h.image)
  }
- if(i===1)return a.steps[1].status==='done'?['raw']:[]
+ if(i===1)return a.steps[1].status==='done'&&!a.run.raw?['raw']:[]
  if(i===2)return a.views.filter(v=>v.image).map(v=>v.image)
  return a.passes[a.run.pass-1]?['r'+a.run.pass]:[]
 }
@@ -17,6 +17,11 @@ function strip(i){
  if(!thumbs)return ''
  const more=!i&&a.heroes.length>4?`<b>+${a.heroes.length-4}</b>`:''
  return btn(STEP_UI[i].action??'atelier','',`<span class="strip g${i}">${thumbs}${more}</span>`,'previewLink','Aperçu · '+a.steps[i].name)
+}
+/** Le fichier importé qui remplace le résultat de l’étape, ou undefined. */
+function imported(i,a=data.asset){
+ if(i===1)return a.run.raw
+ if(!i)return a.series.find(s=>s.id===a.heroes.find(h=>h.number===a.run.hero)?.series)?.file
 }
 function summary(i,settings=data.asset.settings){
  const {mode,model,count,gpu,quality,texture,clay,iou,agent,agentModel,effort}=settings
@@ -50,7 +55,7 @@ function mainAction(i){
  case 'stopping':return ''
  case 'stopped':return btn('resume','Play','Reprendre','primary')
  case 'error':return btn('resume','RotateCcw','Réessayer','primary')
- case 'done':return i===3?(data.asset.run.model?btn('download','Download','Télécharger le GLB','primary'):''):btn(STEP_UI[i].action,'Eye','Voir le résultat','border')
+ case 'done':return i===3?(data.asset.run.model?btn('download','Download','Télécharger le GLB','primary'):''):btn(i===1&&imported(1)?'rawModel':STEP_UI[i].action,'Eye','Voir le résultat','border')
  default:return btn('start-'+i,'Play','Démarrer','primary','',s.status==='ready'?'':'disabled')
  }
 }
@@ -58,13 +63,19 @@ function info(i){
  const a=data.asset,s=a.steps[i]
  switch(s.status){
  case 'waiting':return `<p class="notice">${QUESTIONS[s.question].text}</p>`
- case 'blocked':return btn('prerequisite-'+(i-1),'ArrowLeft','Termine d’abord '+safe(a.steps[i-1].name),'prerequisite')
+ case 'blocked':{
+  const need=a.steps.findLastIndex((step,j)=>j<i&&step.status!=='done')
+  return btn('prerequisite-'+need,'ArrowLeft','Termine d’abord '+safe(a.steps[need].name),'prerequisite')
+ }
  case 'error':return `<div class="notice" role="alert"><p>${safe(s.message)}</p>${btn('errorLog-'+a.slug,'Terminal','Voir la console')}</div>`
  case 'stopping':return `<p>${i===1?'Libération du GPU Colab…':'Fermeture de la session…'} Tu pourras reprendre après le nettoyage.</p>`
  case 'stopped':return `<p>${['Les images reçues sont conservées.','Le héros détouré est prêt. Le calcul du brut reprendra sur Colab.','Les rendus déjà disponibles sont conservés.','Les passes enregistrées seront réutilisées.'][i]}</p>`
  case 'queued':return `<p>Priorité ${data.queue.indexOf(a.slug)+1} · ${safe(s.reason)}. Tu peux encore modifier les réglages.</p>`
- case 'done':return ''
- default:return i<3?`<p>${safe(a.steps[i+1].name)} ${a.auto[i+1]?'démarrera automatiquement':'attendra ton accord'} après cette étape.</p>`:''
+ case 'done':return i===1&&!a.run.hero?'<p class="notice">Il manque un héros. Ajoute-le à l’étape 01 pour peindre les vues.</p>':''
+ default:{
+  const next=a.steps.findIndex((step,j)=>j>i&&step.status!=='done')
+  return next>0?`<p>${safe(a.steps[next].name)} ${a.auto[next]?'démarrera automatiquement':'attendra ton accord'} après cette étape.</p>`:''
+ }
  }
 }
 function stepCard(i){
@@ -74,7 +85,7 @@ function stepCard(i){
  const brief=st==='done'?(i===3&&!a.run.pass?NO_PASS:s.summary):['blocked','draft','ready'].includes(st)?summary(i):st==='stopped'?'Calcul interrompu':st==='error'?'Peinture interrompue':operation(a)
  const auto=i?toggle('auto-'+i,'Auto',a.auto[i],'Démarrage automatique · '+s.name):''
  const preview=i===3&&open?'':strip(i)
- const more=st!=='stopping'&&(locked||['error','stopped'].includes(st))?btn('stepMenu-'+i,'More','','mini','Actions · '+s.name):'<span class="mini space"></span>'
+ const more=st!=='stopping'&&(i<2||locked||['error','stopped'].includes(st))?btn('stepMenu-'+i,'More','','mini','Actions · '+s.name):'<span class="mini space"></span>'
  const title=`<span class="tile s${i}">${ic(STEP_UI[i].icon,21)}</span><span class="caption"><b><small>${pad(i+1)}</small>${safe(s.name)}</b><span>${safe(brief)}</span></span>`
  const badge=live?`<span class="pill ${safe(st)}">${statusIcon(st)}${STATUS[st].label}</span>`:''
  const head=`<div class="head">${btn('expand-'+i,'',title,'stepTitle','',`aria-expanded="${open}"`)}${preview}${badge}${auto}${more}${btn('expand-'+i,open?'ChevronUp':'ChevronDown','','mini',open?'Replier':'Déplier',`aria-expanded="${open}"`)}</div>`
@@ -87,7 +98,7 @@ function stepCard(i){
   const stop=['drive','login'].includes(s.question)?btn('stop','Square','Arrêter','stop border'):''
   const note=i===1&&a.run.gpu?`<small>GPU · ${safe(a.run.gpu)}</small>`:''
   content=`<div class="detail">${body}${tasks}${info(i)}
-  ${settings?settingsGrid(i,locked):''}
+  ${settings?st==='done'&&imported(i)?`<p>Fichier importé · ${safe(imported(i).name)}</p>`:settingsGrid(i,locked):''}
   <div class="row actionbar">${controls}${note}<div class="grow"></div>${stop}${mainAction(i)}</div></div>`
  }else if(live)content=`<div class="row collapsed">${mainAction(i)}</div>`
  return `<article class="stage ${safe(st)} ${live?'live':''}" id="step${i}"><span class="pin">${statusIcon(st)}</span>${head}${content}</article>`
@@ -140,7 +151,10 @@ const pipelineActions={
   else confirmation('Échec · '+safe(s.name),safe(s.message),'resume','Réessayer')
  },
  stepMenu(i){
-  popup(safe(data.asset.steps[i].name),`<div class="files">${btn('rerun-'+i,'RotateCcw','Modifier et recommencer')}${btn('copyStep-'+i,'Copy','Dupliquer depuis cette étape')}${btn('history','History','Historique')}${btn('files','Folder','Fichiers')}</div>`)
+  const s=data.asset.steps[i],off=busy(data.asset)?'disabled':''
+  const again=['blocked','draft','ready','queued'].includes(s.status)?'':btn('rerun-'+i,'RotateCcw','Modifier et recommencer')+btn('copyStep-'+i,'Copy','Dupliquer depuis cette étape')
+  const files=[btn('importHero','ImagePlus','Importer un héros','','',off),btn('importRaw','Box','Importer un GLB brut','','',off)][i]??''
+  popup(safe(s.name),`<div class="files">${again}${files}${btn('history','History','Historique')}${btn('files','Folder','Fichiers')}</div>${files&&off?'<p>Arrête d’abord le travail en cours pour importer un fichier.</p>':''}`)
  }
 }
 

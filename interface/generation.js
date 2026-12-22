@@ -136,7 +136,7 @@ function heroGallery(){
  const choice=h=>`<div class="proposal">
  ${btn('zoomHero-'+h.number,'',pic(h.image),'','Agrandir · '+h.name,has(h.image)?'':'disabled')}
  ${btn('pick-'+h.number,'',`<i class="tick">${chosen.has(h.number)?ic('Check',14):''}</i>${safe(h.name)}`,'pick','',pressed(chosen.has(h.number))+(has(h.image)?'':' disabled'))}</div>`
- const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.count} propositions · ${safe(a.run.imageModel)}</summary><p>${safe(s.description)} · ${s.references.length} réf.</p></details>
+ const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':`${s.count} propositions · ${safe(s.model)}`}</summary><p>${safe(s.description)} · ${s.references.length} réf.</p></details>
  <div class="choices">${a.heroes.filter(h=>h.series===s.id).map(choice).join('')}</div>`).join('')
  const multiple=chosen.size>1||a.group||a.run.hero
  popup('Choisir le héros',`<p>Agrandis une image ou coche tes préférées.</p>${body}
@@ -152,6 +152,65 @@ function variantsForm(){
  ${rows}<p>${safe(summary(1))} · ${safe(summary(3))}</p>
  <label class="check"><input type="checkbox" name="enqueue"> Mettre en file dès la création</label>
  ${footer(btn('gallery','','Retour'),submit('Créer'))}</form>`)
+}
+// Un fichier importé remplace le résultat d’une étape. Il est vérifié et montré avant toute demande.
+let importing=null
+function importForm(hero){
+ importing=null
+ const a=data.asset
+ popup(hero?'Importer un héros':'Importer un GLB brut',`<form data-kind="import">
+ <p>${hero?'Une image déjà détourée garde sa transparence.':'Il remplace le calcul TRELLIS.2 de cet objet.'}</p>
+ <label class="upload">${ic(hero?'ImagePlus':'Box')} <span>Choisir un fichier</span><input type="file" id="importFile" accept="${hero?'image/png,image/jpeg,image/webp':'.glb'}"></label>
+ <div id="importPreview"></div><p id="importNote" role="status"></p>
+ ${hero?`<label>Description<textarea name="description" rows="2" placeholder="Facultatif. Elle guide la peinture des vues.">${safe(a.description)}</textarea></label>`:''}
+ ${hero?consequences(0,!a.run.hero):a.steps[1].status==='blocked'?'':consequences(1)}
+ ${footer(cancel(),submit('Importer'))}</form>`,'import')
+ $('dialog .primary').disabled=true
+ $('#importFile').onchange=({target})=>checkImport(target.files[0],hero)
+}
+async function checkImport(file,hero){
+ if(!file)return
+ const preview=$('#importPreview'),note=$('#importNote'),button=$('dialog .primary')
+ const current=importing={hero,file:{name:file.name}}
+ const stale=()=>importing!==current||!preview.isConnected
+ closeViewer()
+ preview.replaceChildren()
+ preview.className=''
+ button.disabled=true
+ note.textContent='Vérification…'
+ try{
+  if(hero){
+   const image=await createImageBitmap(file)
+   if(stale())return
+   current.cut=transparent(image)
+   note.textContent=`${image.width} × ${image.height} px · ${current.cut?'Déjà détourée, la transparence est conservée.':'Fond présent, le détourage suivra.'}`
+   preview.append(thumbnail(file))
+   preview.className='preview'
+  }else{
+   const bytes=await file.arrayBuffer(),head=new DataView(bytes)
+   // En-tête d’un GLB : « glTF », version 2, taille exacte du fichier.
+   if(head.getUint32(0,true)!==0x46546c67||head.getUint32(4,true)!==2||head.getUint32(8,true)!==bytes.byteLength)throw new Error('En-tête GLB invalide')
+   await loadScript('vendor/viewer.js')
+   if(stale())return
+   preview.className='model'
+   const created=await window.displayModel(preview,bytes)
+   if(stale())return created.dispose()
+   viewer=created
+   note.textContent=`${file.size<1e6?Math.ceil(file.size/1e3)+' Ko':(file.size/1e6).toFixed(1).replace('.',',')+' Mo'}${data.asset.run.hero?'':' · Il manquera un héros pour peindre les vues.'}`
+  }
+  current.file.url=URL.createObjectURL(file)
+  button.disabled=false
+ }catch(error){
+  if(stale())return
+  preview.className=''
+  preview.replaceChildren()
+  note.textContent=hero?'Ce fichier n’est pas une image lisible.':'Ce fichier n’est pas un GLB lisible.'
+ }
+}
+function transparent(image){
+ const canvas=new OffscreenCanvas(256,256),context=canvas.getContext('2d')
+ context.drawImage(image,0,0,256,256)
+ return context.getImageData(0,0,256,256).data.some((value,i)=>i%4===3&&value<128)
 }
 function conforms(attempt,threshold){
  return !!attempt?.image&&Number.isFinite(attempt.score)&&Number(attempt.score.toFixed(3))>=threshold
@@ -198,6 +257,7 @@ const generationActions={
  },
  deleteRef(i){dialog.close();saveRefs(data.asset.references.filter((_,j)=>j!==+i))},
  gallery:heroGallery,series:seriesForm,
+ importHero:()=>importForm(true),importRaw:()=>importForm(false),
  zoomHero(i){
   const h=data.asset.heroes.find(h=>h.number===+i)
   popup(safe(h.name),`<div class="preview">${pic(h.image)}</div>${footer(btn('gallery','ArrowLeft','Galerie','border'),btn('pick-'+i,'Check',panels().selected.has(+i)?'Désélectionner':'Sélectionner','primary'))}`,'wide')
@@ -240,6 +300,11 @@ const generationForms={
   command('series',{description:form.get('description').trim(),count:+form.get('count'),mode:data.asset.settings.mode,references})
   heroGallery()
   dialog.scrollTop=dialog.scrollHeight
+ },
+ import(form){
+  const {hero,file,cut}=importing
+  if(hero)confirmAction('importHero',{file,cut,description:form.get('description').trim()})
+  else confirmAction('importRaw',{file})
  },
  variants(form){
   const choices=[...panels().selected].map((number,i)=>({number,name:form.getAll('title')[i].trim()}))

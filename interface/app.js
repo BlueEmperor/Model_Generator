@@ -151,7 +151,7 @@ function loginForm() {
 function driveForm() {
   popup(
     'Autorise l’accès à Drive',
-    `<ol class="howto"><li>Google a ouvert une page dans ton navigateur. Sinon, <a class="link" target="_blank" rel="noreferrer" href="${safe(data.question?.url ?? '#')}">ouvre-la ici</a>.</li><li>Choisis le compte où se trouve ton Drive, puis accepte.</li><li>Reviens ici et confirme.</li></ol><p>Sans réponse au bout de 5 min, le GPU est rendu et l’étape s’arrête.</p>${footer(cancel(), btn('reply-drive', 'Check', 'J’ai autorisé l’accès', 'primary'))}`,
+    `<ol class="howto"><li>Google a ouvert une page dans ton navigateur. Sinon, <a class="link" target="_blank" rel="noreferrer" href="${safe(data.asset.steps[1].url ?? '#')}">ouvre-la ici</a>.</li><li>Choisis le compte où se trouve ton Drive, puis accepte.</li><li>Reviens ici et confirme.</li></ol><p>Sans réponse au bout de 5 min, le GPU est rendu et l’étape s’arrête.</p>${footer(cancel(), btn('reply-drive', 'Check', 'J’ai autorisé l’accès', 'primary'))}`,
   )
 }
 function frontForm() {
@@ -221,10 +221,11 @@ const library=()=>data.assets.filter(a=>a.project===data.project&&!a.trashed)
 const liveStep=(a=data.asset)=>a.steps.findIndex(s=>s.status!=='done')
 const runStatus=(a=data.asset)=>a.steps[liveStep(a)]?.status??'done'
 const interventions=()=>data.assets.filter(a=>!a.group&&!a.trashed&&['waiting','error'].includes(runStatus(a)))
-const has=id=>!!id&&!data.asset?.missing.includes(id)
-function pic(id,alt=''){
- if(id==='hero'&&data.asset?.thumb)id=data.asset.thumb
- return has(id)?`<img draggable="false" src="media/${safe(id)}.webp" alt="${safe(alt)}">`:`<span class="missing">${ic('Image')}Image absente</span>`
+const has=(id,a=data.asset)=>!!id&&!a?.missing.includes(id)
+const imageURL=(id,a=data.asset)=>a?.media[id]??`media/${id}.webp`
+function pic(id,alt='',a=data.asset){
+ if(id==='hero'&&a?.thumb)id=a.thumb
+ return has(id,a)?`<img draggable="false" src="${safe(imageURL(id,a))}" alt="${safe(alt)}">`:`<span class="missing">${ic('Image')}Image absente</span>`
 }
 const target=(a=data.asset)=>({project:a?.project??data.project,asset:a?.slug,run:a?.run.id})
 const command=(name,body={},a=data.asset)=>send(name,{...target(a),...body})
@@ -354,8 +355,11 @@ dialog.addEventListener('close',()=>{
  closeList()
  document.body.append(optionsBox)
  dialog.innerHTML=''
- revision=null
  dialog.className=''
+ if(revision){
+  revision=null
+  render() // la page a pu être redessinée avec les réglages abandonnés
+ }
 })
 
 // Un clic sur le fond ferme la fenêtre, sauf s'il termine une sélection de texte commencée dedans.

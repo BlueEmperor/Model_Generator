@@ -30,7 +30,7 @@ function log(a,text,tool='Démo',level){
 }
 function addSeries(a,{description,references,count,mode}){
  const id=a.series.length+1
- a.series.push({id,description,references,count,mode})
+ a.series.push({id,description,references,count,mode,model:a.settings.model})
  for(const hero of EXAMPLE.heroes.slice(0,count)){
    a.heroes.push({...hero, number:a.heroes.length+1, image:'p'+hero.number,series:id})
  }
@@ -43,7 +43,7 @@ function stage(a,i,status,finished=0,question){
    s.reason=['Attend Flow','Attend le GPU Colab','Attend Blender','Attend l’agent'][i]
    data.queue.push(a.slug)
  }
- if(status==='done') s.summary=[`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
+ if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
  if(status==='error'){
    s.message='Flow est resté inaccessible pendant 5 min. Reconnecte-toi à Google. Les rendus argile sont conservés.'
    log(a,s.message,'Flow','error')
@@ -124,8 +124,10 @@ function finish(a,i){
  stage(a,i,'done')
  log(a,a.steps[i].name+' terminée')
  if(i===3){a.run.model=true;return}
- stage(a,i+1,'ready')
- if(a.auto[i+1])start(a)
+ const next=liveStep(a) // un brut importé avant le héros est déjà fait
+ if(next<i)return
+ stage(a,next,'ready')
+ if(a.auto[next])start(a)
 }
 function compute(a,i,op){
  stage(a,i,'running',op)
@@ -150,7 +152,7 @@ function start(a){
  a.run.id++
  log(a,'Démarrage · '+a.steps[i].name)
  if(i===0){
-   if(a.run.hero)return compute(a,0,3)
+   if(a.run.hero)return a.series.some(s=>s.cut&&s.file===imported(0,a))?finish(a,0):compute(a,0,3)
    stage(a,0,'running')
    later(a,()=>{addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},1500)
  }else if(i===1)stage(a,1,'waiting',2,'drive')
@@ -163,15 +165,15 @@ function unqueue(a){
 }
 function resetFrom(a,i){
  clearTimeout(timers.get(a))
- if(runStatus(a)==='queued')unqueue(a)
+ if(runStatus(a)==='queued'&&liveStep(a)>=i)unqueue(a)
  a.version++
  a.steps.forEach((s,j)=>{if(j>=i)stage(a,j,'blocked')})
  if(!i) {a.run.hero=null;a.thumb=null}
- if(i<=1)a.run.gpu=null
+ if(i<=1)a.run.gpu=a.run.raw=null
  if(i<=2){a.views=[];a.run.front=null}
  Object.assign(a.run,{pass:0,model:false})
  Object.assign(a,{passes:[],report:null,critiques:[]})
- stage(a,i,i||a.description.trim()?'ready':'draft')
+ if(liveStep(a)===i)stage(a,i,i||a.description.trim()?'ready':'draft')
 }
 function retain(a,number){
  const hero=a.heroes.find(h=>h.number===number)
@@ -274,6 +276,25 @@ const replies={
   }
   data.asset=group
  },
+ // importHero : file = { name, url } vérifié par la page, cut vrai si l’image est déjà détourée, description pour les vues.
+ // Le héros précédent et sa suite sont archivés. Un brut importé avant lui est gardé.
+ importHero(a,{file,cut,description}){
+  if(a.run.hero)resetFrom(a,0)
+  else if(runStatus(a)==='queued')unqueue(a)
+  const number=Math.max(0,...a.heroes.map(h=>h.number))+1,id=a.series.length+1
+  a.series.push({id,mode:'import',file,cut,description,references:[],count:1})
+  a.heroes.push({number,name:file.name.replace(/\.\w+$/,''),image:'h'+number,series:id})
+  a.media['h'+number]=file.url
+  a.run.imageModel=null
+  retain(a,number)
+  start(a)
+ },
+ // importRaw : file = { name, url } vérifié par la page. L’ancien brut et sa suite sont archivés.
+ importRaw(a,{file}){
+  resetFrom(a,1)
+  a.run.raw=file
+  finish(a,1)
+ },
  // front : view est la clé du rendu d’argile.
  front(a,{view}){a.run.front=view;compute(a,2,2)},
  // views : keep associe face et indice d’essai, redo liste les faces à repeindre explicitement.
@@ -303,7 +324,7 @@ const replies={
   log(a,'Travail repris')
  },
  // rerun : étape step et nouveaux settings à appliquer après confirmation.
- rerun(a,{step,settings}){resetFrom(a,step);a.settings=settings;start(a)},
+ rerun(a,{step,settings}){resetFrom(a,step);a.settings=settings;if(runStatus(a)==='ready')start(a)},
  // restart : numéro pass et message facultatif pour l’agent.
  restart(a,{pass,message}){
   clearTimeout(timers.get(a))

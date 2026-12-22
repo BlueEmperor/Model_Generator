@@ -218,23 +218,32 @@ function settingsGrid(i,locked=false){
   return setting(key,`<output>${safe(text)}</output>`)
  }).join('')
  return `<div class="inline settingsGrid">${fields}</div>
- ${i===2?`<p>Vues avec ${safe(a.run.imageModel||a.settings.model)} · modèle du héros</p>`:''}
+ ${i===2?`<p>Vues avec ${safe(a.run.imageModel||a.settings.model)}${a.run.imageModel?' · modèle du héros':''}</p>`:''}
  ${i===3?`<details class="limits"><summary>Limites de l’abonnement</summary>${quotas()}</details>`:''}`
 }
 function machineForm(){
  popup('Réglages de la machine',`<div class="inline">${SERVICES.map(field).join('')}</div>${footer(toggle('notifications','Notifications',data.machine.notifications),btn('close','Check','Terminé','primary'))}`,'machine')
 }
-function revisionForm(){
- const {step}=revision,a=data.asset
- const affected=a.steps.slice(step).filter(s=>!['blocked','ready'].includes(s.status))
+/** Ce qui sera archivé à partir de `step`, puis ce qui repartira seul. `keep` : rien n’est archivé, un brut importé reste. */
+function consequences(step,keep=false){
+ const a=data.asset
+ const affected=keep?[]:a.steps.slice(step).filter(s=>!['blocked','draft','ready','queued'].includes(s.status))
  const next=[]
- for(let i=step+1;i<4&&a.auto[i];i++)next.push(a.steps[i].name)
- popup('Modifier et recommencer',`<p>${safe(displayName(a))} · ${safe(a.steps[step].name)}</p>
- ${settingsGrid(step)}
- <div class="affected"><b>Résultats à archiver</b><p>${affected.map(s=>safe(s.name)).join(' · ')||'Aucun'}</p>
+ for(let i=step+1;i<4;i++){
+  if(keep&&a.steps[i].status==='done')continue
+  if(!a.auto[i])break
+  next.push(a.steps[i].name)
+ }
+ return `<div class="affected"><b>Résultats à archiver</b><p>${affected.map(s=>safe(s.name)).join(' · ')||'Aucun'}</p>
  <p>${['Images et détourage','Brut GLB','Vues et grilles','Passes et modèle'].slice(step,step+affected.length).join(' · ')}</p>
  <p>Relance automatique après validation · ${safe(next.join(' → ')||'Aucune')}</p>
- ${busy(a)?'<p>Le travail en cours sur cet objet sera interrompu.</p>':''}</div>
+ ${busy(a)?'<p>Le travail en cours sur cet objet sera interrompu.</p>':''}</div>`
+}
+function revisionForm(){
+ const {step}=revision,a=data.asset
+ popup('Modifier et recommencer',`<p>${safe(displayName(a))} · ${safe(a.steps[step].name)}</p>
+ ${settingsGrid(step)}
+ ${consequences(step)}
  ${footer(cancel(),btn('again','RotateCcw','Recommencer','primary'))}`,'revision')
 }
 const controlActions={
