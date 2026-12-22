@@ -1,10 +1,73 @@
 'use strict'
-// Démonstration, d'après assets/robot_guerrier/. Même forme que celle de snapshot.py, qui la documente aussi pour live.js.
 const data = {
-  assets: [{ slug: 'robot_guerrier', name: 'Robot guerrier', status: 'running' }],
-  asset: { slug: 'robot_guerrier', name: 'Robot guerrier' },
+  // Copie de AGENT_MODELS (config.py) : { fournisseur: { modèle: [nom, niveaux de réflexion] } }
+  agents: {
+    ChatGPT: {
+      'gpt-6.3-astra': ['GPT-6.3 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']],
+      'gpt-6.2-astra': ['GPT-6.2 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6.2-sol': ['GPT-6.2 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6.1-terra': ['GPT-6.1 Terra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6.1-sol': ['GPT-6.1 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6-astra': ['GPT-6 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6-sol': ['GPT-6 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+      'gpt-6-luna': ['GPT-6 Luna', ['low', 'medium', 'high', 'xhigh', 'max']],
+      'gpt-5.6-luna': ['GPT-5.6 Luna', ['low', 'medium', 'high', 'xhigh', 'max']],
+    },
+    Claude: {
+      'claude-opus-5-6': ['Opus 5.6', ['low', 'medium', 'high', 'xhigh', 'max']],
+      'claude-opus-5-5': ['Opus 5.5', ['low', 'medium', 'high', 'xhigh', 'max']],
+      'claude-sonnet-5-6': ['Sonnet 5.6', ['low', 'medium', 'high', 'xhigh', 'max']],
+      'claude-haiku-5-5': ['Haiku 5.5', ['low', 'medium', 'high', 'xhigh', 'max']],
+      'claude-fable-5-2': ['Fable 5.2', ['low', 'medium', 'high', 'xhigh', 'max']],
+    },
+    Gemini: {
+      'gemini-4-neon': ['Gemini Neon', ['low', 'medium', 'high', 'xhigh']],
+      'gemini-4-carbon': ['Gemini Carbon', ['low', 'medium', 'high']],
+      'gemini-helium': ['Gemini Helium', ['low', 'medium', 'high', 'xhigh']],
+      'gemini-4-hydrogen': ['Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']],
+    },
+  },
+  machine: {blender: 'blender',
+    agy: 'agy',
+    chrome: 'google-chrome',
+    port: 9222,
+    profile: '~/.chrome-flow-profile',
+    retry: 10,
+    wait: 7200,
+    notifications: false, // préférence simulée, aucune demande au navigateur
+  },
+  // Projets ouverts. id stable, name affiché, path et output simulés, folders = dossiers logiques.
+  projects: [],
+  project: '', // id du projet affiché
+  assets: [], // objets de tous les projets, dans l’ordre de la bibliothèque (forme ci-dessous)
+  asset: null, // objet sélectionné, ou null si le projet est vide
+  queue: [], // slugs des objets en file, par ordre de priorité
+  limits: {}, // par fournisseur, windows = [{ name, used (%), reset (secondes Unix) }] ou null
+}
+
+// Exemple d’objet complet. Les scénarios retirent les résultats pas encore disponibles.
+const EXAMPLE = {
+  slug: 'robot', // identifiant stable, unique même entre projets, indépendant du titre
+  name: 'Robot guerrier',
+  project: 'forge', // id du projet propriétaire
+  folder: '', // nom du dossier facultatif
+  parent: null, // slug du groupe de variantes, ou null
+  group: false, // parent de galerie, sans calcul
+  trashed: false, // masqué de la bibliothèque
+  thumb: 'p2', // clé de miniature locale, null si absente
+  missing: [], // clés des images indisponibles pour cet objet
+  description: 'Un robot de combat jaune ocre, avec de longues jambes et deux canons latéraux.', // indépendante du titre
+  references: [], // images dans l’ordre du prompt, chacune avec name et url locale
+  version: 1, // numéro de version des résultats
+  auto: [false, true, true, true], // lancement à la fin de l’étape précédente
+  // heroes[].number identifie une proposition, image sa clé média, series sa série.
+  series: [], // séries avec id, description, references, count et mode d’origine
+  // run.id identifie l’exécution à cibler. run.front est l’orientation validée.
+  // steps[].status = draft, blocked, ready, queued, running, waiting, stopping, stopped, error ou done.
+  // finished indexe aussi l’opération active dans tasks. reason décrit l’attente dans la file.
   // Ce qui a servi à fabriquer ce qui est affiché. Les réglages, eux, ne concernent que le prochain lancement.
   run: {
+    id: 1, front: null,
     hero: 2, // null tant qu'il n'est pas choisi
     imageModel: 'Nano Banana 3',
     agent: 'ChatGPT',
@@ -14,7 +77,6 @@ const data = {
     started: Date.now() / 1000 - 2211, // en secondes ; null si l'objet n'est pas du dernier lancement
     ended: null,
   },
-  // `status` : todo, running, waiting (attend l'utilisateur), stopped, error ou done.
   // Étape non terminée : `finished` = nombre de tâches faites, `question` = une clé de QUESTIONS si elle attend,
   // `message` = ce qui s'est passé si elle est en erreur.
   steps: [
@@ -103,38 +165,11 @@ const data = {
     { time: '14:02:14', text: 'Héros 02 sélectionné', tool: 'Flow' },
     { time: '14:00:00', text: 'Création de huit idées', tool: 'Gemini' },
   ],
-  // Copie de AGENT_MODELS (config.py) : { fournisseur: { modèle: [nom, niveaux de réflexion] } }
-  agents: {
-    ChatGPT: {
-      'gpt-6.3-astra': ['GPT-6.3 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']],
-      'gpt-6.2-astra': ['GPT-6.2 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6.2-sol': ['GPT-6.2 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6.1-terra': ['GPT-6.1 Terra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6.1-sol': ['GPT-6.1 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6-astra': ['GPT-6 Astra', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6-sol': ['GPT-6 Sol', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
-      'gpt-6-luna': ['GPT-6 Luna', ['low', 'medium', 'high', 'xhigh', 'max']],
-      'gpt-5.6-luna': ['GPT-5.6 Luna', ['low', 'medium', 'high', 'xhigh', 'max']],
-    },
-    Claude: {
-      'claude-opus-5-6': ['Opus 5.6', ['low', 'medium', 'high', 'xhigh', 'max']],
-      'claude-opus-5-5': ['Opus 5.5', ['low', 'medium', 'high', 'xhigh', 'max']],
-      'claude-sonnet-5-6': ['Sonnet 5.6', ['low', 'medium', 'high', 'xhigh', 'max']],
-      'claude-haiku-5-5': ['Haiku 5.5', ['low', 'medium', 'high', 'xhigh', 'max']],
-      'claude-fable-5-2': ['Fable 5.2', ['low', 'medium', 'high', 'xhigh', 'max']],
-    },
-    Gemini: {
-      'gemini-4-neon': ['Gemini Neon', ['low', 'medium', 'high', 'xhigh']],
-      'gemini-4-carbon': ['Gemini Carbon', ['low', 'medium', 'high']],
-      'gemini-helium': ['Gemini Helium', ['low', 'medium', 'high', 'xhigh']],
-      'gemini-4-hydrogen': ['Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']],
-    },
-  },
   settings: {
-    style: 'Équilibré',
-    output: '',
+    mode: 'ideas', // ideas pour Gemini ou direct pour le texte sans réécriture
+    autoViews: false, // accepter les six vues conformes sans intervention
     model: 'Nano Banana 3',
-    count: 4,
+    count: 8,
     cut: 'birefnet-general-lite',
     gpu: 'L4 → A100',
     texture: '4096',
@@ -144,13 +179,6 @@ const data = {
     agent: 'ChatGPT',
     agentModel: 'gpt-6.3-astra',
     effort: 'high',
-    blender: 'blender',
-    agy: 'agy',
-    chrome: 'google-chrome',
-    port: 9222,
-    profile: '~/.chrome-flow-profile',
     quality: '1024_cascade',
-    retry: 10,
-    wait: 7200,
   },
 }

@@ -16,6 +16,8 @@ function openList(id, button) {
   if (button === trigger) return closeList()
   closeList()
   const { items, choose } = lists.get(id)
+  if(button.closest("dialog")) dialog.append(optionsBox)
+  else document.body.append(optionsBox)
   trigger = button
   button.setAttribute('aria-expanded', 'true')
   optionsBox.setAttribute('aria-label', button.getAttribute('aria-label'))
@@ -61,7 +63,7 @@ optionsBox.onkeydown = (event) => {
 }
 document.addEventListener('keydown', (event) => {
   if (event.target.matches('.inline input') && ['Enter', 'Escape'].includes(event.key)) {
-    if (event.key === 'Escape') event.target.value = data.settings[event.target.name]
+    if (event.key === 'Escape') event.target.value = values()[event.target.name]
     event.target.blur()
   }
   if (event.target.matches('.picker') && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -96,69 +98,46 @@ function provider(name) {
 }
 icons.Trash = '<path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/>'
 
-// Les réglages sont écrits dans l'ordre des gestes, même avec plusieurs clics rapprochés.
-let saving = Promise.resolve(), pending = 0, servicesOpen = false
-function saveSettings(changes, redraw = true) {
-  Object.assign(data.settings, changes)
-  data.settings.style = profileOf(data.settings)
-  pending++
-  if (redraw) render()
-  else updateSaveStatus()
-  saving = saving.then(async () => {
-    const error = await send('settings', changes)
-    pending--
-    if (!pending) {
-      if (!DEMO) await refresh()
-      updateSaveStatus(error)
-    }
-    return error
-  })
-}
-function updateSaveStatus(error) {
-  const status = $('#saveStatus')
-  if (status) status.textContent = pending ? 'Enregistrement…' : error ? 'Modification refusée' : 'Enregistré'
-}
 function segments(key, label, options) {
   const agent = key === 'agent'
   const choices = options.map((value, i) => {
     const text = agent ? provider(value) + value : +value / 1024 + 'K'
     const title = agent ? ['ChatGPT · Codex', 'Claude · Claude Code', 'Gemini · Antigravity'][i] : value + ' px'
-    return btn('choose-' + key + '-' + i, '', text, '', title, pressed(data.settings[key] === value))
+    return btn('choose-' + key + '-' + i, '', text, '', title, pressed(values()[key] === value))
   })
   return `<div class="segments ${key}" role="group" aria-label="${label}">${choices.join('')}</div>`
 }
 /** Fournisseur, modèle et réflexion partent ensemble : un choix que le nouveau modèle n'a pas est remplacé. */
 function chooseAgent(changes) {
-  let { agent, agentModel, effort } = { ...data.settings, ...changes }
+  let { agent, agentModel, effort } = { ...values(), ...changes }
   const models = data.agents[agent]
   if (!models[agentModel]) agentModel = Object.keys(models)[0]
   if (!models[agentModel][1].includes(effort)) effort = 'high'
   saveSettings({ agent, agentModel, effort })
 }
 function agentList(key, label) {
-  const { agent, agentModel } = data.settings
+  const { agent, agentModel } = values()
   const models = data.agents[agent]
   const choices = key === 'agentModel'
     ? Object.entries(models).map(([value, [text]]) => ({ value, text }))
     : (models[agentModel]?.[1] ?? []).map((value) => ({ value, text: value }))
-  return listButton(key, label, data.settings[key], choices, (value) => chooseAgent({ [key]: value }))
+  return listButton(key, label, values()[key], choices, (value) => chooseAgent({ [key]: value }))
 }
 function field(key) {
   const { label, options, min, max, step = 1, placeholder } = FIELDS[key]
-  const value = data.settings[key]
-  if (key === 'agent') return segments(key, label, options)
+  const value = values()[key]
+  if(key==='agent')return setting(key,segments(key,label,options))
+  if(key==='autoViews')return setting(key,toggle('validate','Valider automatiquement les vues conformes',value))
   let input
   if (['agentModel', 'effort'].includes(key)) input = agentList(key, label)
   else if (['texture', 'clay'].includes(key)) input = segments(key, label, options)
   else if (options) {
     const choices = options.map((item) => {
-      const preset = PROFILES[item]
       const text = item.replace('_cascade', ' · Cascade')
-      const hint = preset && `${preset.count} × ${preset.model} · ${+preset.texture / 1024}K`
       const icon = key === 'model' ? ic('Image', 15) : key === 'gpu' ? ic('Cpu', 15) : ''
-      return { value: item, text, hint, icon }
+      return { value: item, text, icon }
     })
-    input = listButton(key, label, value, choices, (item) => saveSettings(key === 'style' ? PROFILES[item] : { [key]: item }))
+    input = listButton(key, label, value, choices, (item) => saveSettings({ [key]: item }))
   } else {
     const limits = min === undefined ? 'pattern=".*\\S.*"' : `type="number" min="${min}" max="${max}" step="${step}"`
     input = `<input aria-label="${label}" name="${key}" value="${safe(value)}" ${placeholder ? `placeholder="${placeholder}"` : 'required ' + limits}>`
@@ -167,12 +146,12 @@ function field(key) {
       input = `<div class="stepper">${adjust('Minus', 'Diminuer')}${input}${adjust('Plus', 'Augmenter')}</div>`
     }
   }
-  return `<div class="setting"><span>${label}</span>${input}</div>`
+  return setting(key, input)
 }
 /** Ce qui est consommé de l'abonnement du fournisseur choisi : `limits` vient de live.js ou de demo.js. */
 function quotas() {
-  const { agent } = data.settings
-  const windows = limits[agent]?.windows
+  const { agent } = values()
+  const windows = data.limits[agent]?.windows
   if (!windows) return `<p class="quotas">${windows === null ? 'Limites indisponibles' : 'Lecture des limites…'}</p>`
   const rows = windows.map(({ name, used, reset }) => {
     const date = reset && new Date(reset * 1000)
@@ -188,53 +167,98 @@ function adjust(argument) {
   const [key, icon] = argument.split('-')
   const { min, max, step } = FIELDS[key]
   const delta = ({ faces: 50000, retry: 30, wait: 60 })[key] ?? step ?? 1
-  const next = data.settings[key] + (icon === 'Plus' ? delta : -delta)
+  const next = values()[key] + (icon === 'Plus' ? delta : -delta)
   saveSettings({ [key]: Math.min(max, Math.max(min, +next.toFixed(2))) })
 }
-function inspector() {
-  const groups = STEP_UI.map(({ icon, settings }, i) =>
-    `<section class="category s${i}" id="settings${i}" tabindex="-1">
-      <h3>${ic(icon, 17)}${safe(data.steps[i]?.name ?? nodes[i].label)}<small>${pad(i + 1)}</small></h3>
-      ${settings.map(field).join('')}${i === REBUILD ? quotas() : ''}</section>`)
-  return `<aside class="inspector inline" aria-label="Réglages">
-    <section class="preferences">
-      <div class="row"><h2>Réglages</h2><div class="grow"></div>${field('style')}</div>
-      <p>Pour les prochains lancements et reprises</p>
-    </section>
-    ${groups.join('')}
-    <section class="destination">${field('output')}</section>
-    <div class="services">${btn('services', 'Settings2', 'Services et délais' + ic(servicesOpen ? 'ChevronUp' : 'ChevronDown', 15), '', '', `aria-expanded="${servicesOpen}"`)}
-      <small id="saveStatus" role="status">${pending ? 'Enregistrement…' : ''}</small></div>
-    ${servicesOpen ? `<section class="advanced">${SERVICES.map(field).join('')}</section>` : ''}
-    <section class="feed"><div class="row"><h2>Activité</h2><div class="grow"></div>${btn('console', 'ArrowUpRight', '', '', 'Ouvrir la console')}</div>
-    ${data.events.slice(0, 5).map(({ time, text, tool }) =>
-      `<div class="event"><span>${safe(text)}<small>${safe(tool)}</small></span><time>${safe(time)}</time></div>`).join('')}
-    </section></aside>`
+const HELP={
+ model:'Flow utilise ce modèle pour les propositions puis pour les vues. Un modèle de repli peut être utilisé si le quota est atteint.',
+ count:'Nombre maximal d’images par série. Chaque essai consomme une génération Flow.',
+ cut:'Isole le héros avant la 3D. Un modèle lourd peut dépasser la mémoire graphique.',
+ gpu:'Colab essaie les GPU dans cet ordre. Le premier disponible est retenu.',
+ quality:'Une résolution élevée conserve davantage de petits volumes et demande plus de mémoire.',
+ texture:'Taille de la texture du brut. La reconstruction utilise sa propre palette.',
+ faces:'Nombre de faces visé pour le brut. La reconstruction détermine le nombre final de triangles.',
+ clay:'Définit la taille des six rendus de référence produits par Blender.',
+ iou:'À 0,950, une vue à 0,949 attend ton avis. La silhouette mesure la forme et le cadrage, sans vérifier les couleurs.',
+ autoViews:'Valide les six vues si chaque score atteint le seuil. Toute exception attend ta décision, sans repeinte automatique.',
+ agent:'Choisis le fournisseur qui exécutera la reconstruction. Les modèles et limites dépendent du compte.',
+ agentModel:'Le modèle écrit et corrige le script Blender. Son choix détermine les niveaux de réflexion disponibles.',
+ effort:'Une réflexion plus poussée peut prolonger chaque passe et consommer plus de quota.'
 }
-function inspect(index = '') {
-  if (screen !== 'pipeline') location.hash = 'pipeline'
-  const focusGroup = () => {
-    const group = index === '' ? $('.preferences') : $('#settings' + index)
-    if (!group) return
-    group.scrollIntoView({ block: 'start' })
-    group.querySelector('input,button').focus({ preventScroll: true })
-  }
-  if (screen === 'pipeline') focusGroup()
-  else window.addEventListener('hashchange', focusGroup, { once: true })
+function toggle(action,label,on,title=label){
+ return btn(action,'',`${label}<i></i>`,'switch',title,`role="switch" aria-checked="${on}"`)
 }
-document.addEventListener('change', ({ target }) => {
-  if (!target.matches('.inline input')) return
-  const { name, value } = target
-  if (!target.validity.valid) {
-    notify(`${FIELDS[name].label} · ${target.validationMessage}`)
-    target.value = data.settings[name]
-    return
-  }
-  // Ne pas remplacer le bouton qui reçoit le clic après la saisie.
-  saveSettings({ [name]: FIELDS[name].min === undefined ? value.trim() : Number(value) }, false)
-  if (name === 'count') {
-    $('#style span').textContent = data.settings.style
-    $('#style').setAttribute('aria-label', 'Profil · ' + data.settings.style)
-    for (const item of lists.get('style').items) item.selected = item.value === data.settings.style
-  }
+let revision=null
+function values(){
+ if(dialog.open&&dialog.matches('.machine'))return data.machine
+ return revision?.settings??data.asset?.settings??{}
+}
+function setting(key,input){
+ const help=HELP[key]?`<details class="help"><summary aria-label="Aide · ${FIELDS[key].label}">${ic('CircleHelp',15)}</summary><p>${HELP[key]}</p></details>`:''
+ return `<div class="setting ${key}Field"><div class="row">${FIELDS[key].label}${help}</div>${input}</div>`
+}
+function saveSettings(changes,redraw=true){
+ if(revision){
+  Object.assign(revision.settings,changes)
+  if(redraw)revisionForm()
+ }else if(dialog.matches('.machine')){
+  command('machine',{changes})
+  if(redraw)machineForm()
+ }else{
+  command('settings',{changes})
+  if(redraw)render()
+ }
+}
+function settingsGrid(i,locked=false){
+ const a=data.asset
+ const fields=STEP_UI[i].settings.map(key=>{
+  if(!locked)return field(key)
+  const value=a.settings[key]
+  const text=key==='agentModel'?data.agents[a.settings.agent][value][0]:key==='autoViews'?value?'Activée':'Désactivée':value
+  return setting(key,`<output>${safe(text)}</output>`)
+ }).join('')
+ return `<div class="inline settingsGrid">${fields}</div>
+ ${i===2?`<p>Vues avec ${safe(a.run.imageModel||a.settings.model)} · modèle du héros</p>`:''}
+ ${i===3?`<details class="limits"><summary>Limites de l’abonnement</summary>${quotas()}</details>`:''}`
+}
+function machineForm(){
+ popup('Réglages de la machine',`<div class="inline">${SERVICES.map(field).join('')}</div>${footer(toggle('notifications','Notifications',data.machine.notifications),btn('close','Check','Terminé','primary'))}`,'machine')
+}
+function revisionForm(){
+ const {step}=revision,a=data.asset
+ const affected=a.steps.slice(step).filter(s=>!['blocked','ready'].includes(s.status))
+ const next=[]
+ for(let i=step+1;i<4&&a.auto[i];i++)next.push(a.steps[i].name)
+ popup('Modifier et recommencer',`<p>${safe(displayName(a))} · ${safe(a.steps[step].name)}</p>
+ ${settingsGrid(step)}
+ <div class="affected"><b>Résultats à archiver</b><p>${affected.map(s=>safe(s.name)).join(' · ')||'Aucun'}</p>
+ <p>${['Images et détourage','Brut GLB','Vues et grilles','Passes et modèle'].slice(step,step+affected.length).join(' · ')}</p>
+ <p>Relance automatique après validation · ${safe(next.join(' → ')||'Aucune')}</p>
+ ${busy(a)?'<p>Le travail en cours sur cet objet sera interrompu.</p>':''}</div>
+ ${footer(cancel(),btn('again','RotateCcw','Recommencer','primary'))}`,'revision')
+}
+const controlActions={
+ services:machineForm,
+ notifications(){saveSettings({notifications:!data.machine.notifications})},
+ rerun(i){revision={step:+i,settings:{...data.asset.settings}};revisionForm()},
+ again(){confirmAction('rerun',revision);revision=null},
+ validate(){saveSettings({autoViews:!values().autoViews})},
+ adjust,
+ choose(argument){
+  const [key,index]=argument.split('-')
+  const value=FIELDS[key].options[index]
+  if(key==='agent')chooseAgent({agent:value})
+  else saveSettings({[key]:value})
+ }
+}
+document.addEventListener('change',({target})=>{
+ if(!target.matches('.inline input'))return
+ const {name,value}=target
+ if(!target.validity.valid){
+  notify(`${FIELDS[name].label} · ${target.validationMessage}`)
+  target.value=values()[name]
+  return
+ }
+ saveSettings({[name]:FIELDS[name].min===undefined?value.trim():Number(value)},false)
 })
+

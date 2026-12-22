@@ -24,6 +24,33 @@ window.displayModel = async (target, glb) => {
   }
   target.replaceChildren(renderer.domElement)
   const controls = new OrbitControls(camera, renderer.domElement)
+  // Même repère pour les deux modèles normalisés. Ne pas réémettre une
+  // mise à jour reçue de l'autre vue (boucle OrbitControls).
+  let partner = null, syncing = false
+  const pose = () => ({
+    position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom,
+  })
+  controls.addEventListener('change', () => {
+    if (!syncing) partner?.setPose(pose())
+  })
+  renderer.domElement.tabIndex = 0
+  renderer.domElement.setAttribute('aria-label', 'Vue 3D · Flèches pour tourner, + ou − pour zoomer, Début pour recentrer')
+  renderer.domElement.onkeydown = (event) => {
+    const shift = Math.PI / 18
+    const move = {
+      ArrowLeft: () => controls.rotateLeft(shift),
+      ArrowRight: () => controls.rotateLeft(-shift),
+      ArrowDown: () => controls.rotateUp(-shift),
+      ArrowUp: () => controls.rotateUp(shift),
+      '+': () => controls.dollyIn(1.15),
+      '-': () => controls.dollyOut(1.15),
+      Home: () => controls.reset(),
+    }[event.key]
+    if (!move) return
+    event.preventDefault()
+    move()
+    controls.update()
+  }
   controls.minZoom = 0.5
   controls.maxZoom = 6
   let wireframe = false
@@ -41,6 +68,18 @@ window.displayModel = async (target, glb) => {
   })
   resize.observe(target)
   return {
+    pose,
+    link: (other) => { partner = other },
+    setPose: (state) => {
+      syncing = true
+      camera.position.fromArray(state.position)
+      controls.target.fromArray(state.target)
+      camera.zoom = state.zoom
+      camera.updateProjectionMatrix()
+      controls.update()
+      draw()
+      syncing = false
+    },
     reset: () => controls.reset(),
     wire: () => {
       wireframe = !wireframe
@@ -51,6 +90,7 @@ window.displayModel = async (target, glb) => {
       return wireframe
     },
     dispose: () => {
+      partner = null
       resize.disconnect()
       controls.dispose()
       scene.traverse((o) => {

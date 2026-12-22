@@ -1,20 +1,18 @@
 'use strict'
-// Le brouillon reste modifiable sur Pipeline jusqu'au lancement.
-let draft = null, launching = false
 function newForm() {
-  popup('Nouvelle génération', `<form data-kind="new">
+  popup('Nouvel objet', `<form data-kind="new">
     <p>Un objet par ligne. Ajoute des images de référence si tu en as.</p>
     <div id="objects"></div>
     ${btn('addObject', 'Plus', 'Ajouter un objet', 'addObject')}
-    ${footer(cancel(), submit('Continuer ' + ic('ArrowRight', 16)))}</form>`, 'creation')
-  for (const object of draft ?? [{}]) addObject(object)
+    ${footer(cancel(), submit('Créer ' + ic('ArrowRight', 16)))}</form>`, 'creation')
+  addObject()
   $('#objects input').focus()
 }
 function addObject({ subject = '', files = [] } = {}) {
   const row = document.createElement('div')
   row.className = 'object'
   row.innerHTML = `<div class="row"><small></small>
-    <input required name="subject" value="${safe(subject)}" placeholder="Ex. Robot guerrier, armure dorée">
+    <input required pattern=".*\\S.*" name="subject" value="${safe(subject)}" placeholder="Ex. Robot guerrier, armure dorée">
     ${btn('removeObject', 'Trash', '', 'remove', 'Supprimer cet objet')}</div>
     <div class="references"><div class="refstrip"></div>
     <label class="upload">${ic('ImagePlus')} Ajouter des images<input type="file" accept="image/png,image/jpeg,image/webp" multiple></label></div>`
@@ -74,75 +72,180 @@ document.addEventListener('drop', (e) => {
   row.references.push(...e.dataTransfer.files)
   showReferences(row)
 })
-// Même normalisation que pipeline.slugify : deux objets ne doivent pas partager un dossier.
-function prepare() {
-  const objects = []
-  for (const row of $$('.object')) {
-    const input = row.querySelector('[name=subject]')
-    const subject = input.value.trim()
-    const slug = subject.normalize('NFKD').replace(/[^\x00-\x7f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
-    if (!slug || objects.some((object) => object.slug === slug)) {
-      input.setCustomValidity(slug ? 'Ce nom correspond déjà à un autre objet de la liste.' : 'Donne un nom avec une lettre ou un chiffre.')
-      input.reportValidity()
-      input.setCustomValidity('')
-      return
-    }
-    objects.push({ subject, slug, files: row.references })
-  }
-  draft = objects
-  dialog.close()
-  if (screen !== 'pipeline') location.hash = 'pipeline'
-  else {
-    render()
-    $('.pipeline').scrollTop = $('.pipeline main').scrollTop = $('.inspector').scrollTop = 0
-  }
+document.addEventListener('paste',e=>{
+ if(!e.target.matches('[name=subject]'))return
+ const lines=e.clipboardData.getData('text').split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+ if(lines.length<2)return
+ e.preventDefault()
+ e.target.value=lines.shift()
+ let last=e.target.closest('.object')
+ for(const subject of lines){
+  addObject({subject})
+  last.after($('#objects').lastElementChild)
+  last=last.nextElementSibling
+ }
+ numberObjects()
+ last.querySelector('input').focus()
+})
+function localRefs(files){
+ return [...files].filter(file=>/^image\/(png|jpeg|webp)$/.test(file.type)).map(file=>({name:file.name,url:URL.createObjectURL(file)}))
 }
-function preparation() {
-  const objects = draft.map(({ subject, slug, files }, i) => {
-    const exists = data.assets.some((asset) => asset.slug === slug)
-    const note = exists ? 'Reprise de l’objet existant · Images ajoutées ignorées, références initiales conservées' :
-      files.length ? plural(files.length, 'référence', 'références') : 'Sans référence'
-    return `<div class="row"><small>${pad(i + 1)}</small><div class="grow"><h3>${safe(subject)}</h3><p class="${exists ? 'warning' : ''}">${note}</p></div>
-      ${exists ? '' : `<div class="batchRefs" data-index="${i}"></div>`}</div>`
-  })
-  const locked = launching ? 'disabled' : ''
-  return `<main><div class="track preparation">
-    <div class="crumb">${ic('Boxes', 16)} Nouvelle génération</div>
-    <div class="row"><h1 class="grow">${plural(draft.length, 'objet à générer', 'objets à générer')}</h1>
-    ${btn('edit', 'Images', 'Modifier', 'border', '', locked)}</div>
-    <div class="batch">${objects.join('')}</div>
-    <p>${DEMO ? 'La démo simule le lancement.' : 'Vérifie les réglages des étapes avant de lancer.'}</p>
-    ${footer(btn('discard', '', 'Annuler', '', '', locked), btn('launch', 'Play', launching ? 'Lancement…' : 'Lancer', 'primary', '', locked))}
-    </div></main>`
+function descriptionForm(a){
+ const direct=a.settings.mode==='direct'
+ const modes=['Idées avec Gemini','Prompt direct'].map((m,i)=>btn('mode-'+i,'',m,'','',pressed(!!i===direct))).join('')
+ return `<div class="row mode"><div class="segments">${modes}</div>
+ <small id="saveStatus" role="status"></small></div>
+ <label class="prompt">${direct?'Texte envoyé à Flow':'Description'}<textarea rows="3" name="description" placeholder="Ex. Un coffre en chêne avec des ferrures dorées…">${safe(a.description)}</textarea></label>
+ <p id="promptHint" ${a.description.trim()?'hidden':''}>Ajoute une description pour démarrer.</p>
+ ${direct?'<p>Chaque proposition est un essai du même texte, sans consigne ajoutée.</p>':''}
+ <div class="refEditor">${a.references.map((r,i)=>btn('ref-'+i,'',`<img src="${safe(r.url)}" alt="${safe(r.name)}">`,'',r.name)).join('')}
+ <label class="upload">${ic('ImagePlus')} ${a.references.length?plural(a.references.length,'référence','références'):'Ajouter des références'}<input id="refs" multiple type="file" accept="image/png,image/jpeg,image/webp"></label></div>`
 }
-function previewReferences() {
-  for (const strip of $$('.batchRefs')) {
-    const { files } = draft[strip.dataset.index]
-    strip.replaceChildren(...files.slice(0, 3).map(thumbnail))
-  }
+function saveRefs(references){
+ command('edit',{changes:{references}})
+ render()
 }
-const dataURL = (file) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(file)
-  })
-async function launch() {
-  if (launching) return
-  launching = true
-  render()
-  try {
-    if (pending && await saving) return
-    const objects = await Promise.all(draft.map(async ({ subject, files }) => ({
-      subject, references: await Promise.all(files.map(dataURL)),
-    })))
-    if (!await send('launch', { objects })) draft = null
-  } catch (error) {
-    console.error(error)
-    notify('Une image de référence ne peut plus être lue.')
-  } finally {
-    launching = false
-    render()
-  }
+document.addEventListener('change',({target})=>{
+ if(target.id==='refs')saveRefs([...data.asset.references,...localRefs(target.files)])
+})
+document.addEventListener('drop',e=>{
+ if(e.target.closest?.('.refEditor,.prompt'))saveRefs([...data.asset.references,...localRefs(e.dataTransfer.files)])
+})
+document.addEventListener('input',({target})=>{
+ if(target.name!=='description'||dialog.open)return
+ const prev=runStatus()
+ command('edit',{changes:{description:target.value}})
+ if(prev!==runStatus())render()
+ $('#promptHint').hidden=!!target.value.trim()
+ $('#saveStatus').textContent='Enregistré'
+})
+function heroRibbon(){
+ return `<div class="ribbon">${data.asset.heroes.slice(-8).map(h=>btn('image-'+h.image,'',pic(h.image),'',h.name,has(h.image)?'':'disabled')).join('')}</div>`
 }
+function seriesForm(){
+ const a=data.asset
+ popup('Nouvelle série',`<form data-kind="series"><p>Les séries précédentes et ton héros restent disponibles.</p>
+ <label>Description<textarea name="description" required rows="3">${safe(a.description)}</textarea></label>
+ <label>Propositions<input type="number" min="1" max="8" value="${+a.settings.count}" name="count" required></label>
+ <label class="upload">${ic('ImagePlus')} Ajouter des références<input type="file" name="images" multiple accept="image/png,image/jpeg,image/webp"></label>
+ ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}
+ ${footer(btn('gallery','','Retour'),submit('Demander une série'))}</form>`)
+}
+function heroGallery(){
+ const a=data.asset,chosen=panels().selected
+ const choice=h=>`<div class="proposal">
+ ${btn('zoomHero-'+h.number,'',pic(h.image),'','Agrandir · '+h.name,has(h.image)?'':'disabled')}
+ ${btn('pick-'+h.number,'',`<i class="tick">${chosen.has(h.number)?ic('Check',14):''}</i>${safe(h.name)}`,'pick','',pressed(chosen.has(h.number))+(has(h.image)?'':' disabled'))}</div>`
+ const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.count} propositions · ${safe(a.run.imageModel)}</summary><p>${safe(s.description)} · ${s.references.length} réf.</p></details>
+ <div class="choices">${a.heroes.filter(h=>h.series===s.id).map(choice).join('')}</div>`).join('')
+ const multiple=chosen.size>1||a.group||a.run.hero
+ popup('Choisir le héros',`<p>Agrandis une image ou coche tes préférées.</p>${body}
+ ${footer(btn('series','Plus','Nouvelle série','border'),btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
+}
+function variantsForm(){
+ const a=data.asset,chosen=panels().selected
+ const rows=[...chosen].map(n=>{
+ const h=a.heroes.find(h=>h.number===n)
+ return `<label class="variant">${pic(h.image)}<input required pattern=".*\\S.*" name="title" value="${safe(h.name)}" aria-label="Nom de la variante ${n}"></label>`
+ }).join('')
+ popup('Nommer les variantes',`<form data-kind="variants"><p>${plural(chosen.size,'calcul possible','calculs possibles')} · Chacune repart du détourage avec les réglages de ${safe(a.name)}.</p>
+ ${rows}<p>${safe(summary(1))} · ${safe(summary(3))}</p>
+ <label class="check"><input type="checkbox" name="enqueue"> Mettre en file dès la création</label>
+ ${footer(btn('gallery','','Retour'),submit('Créer'))}</form>`)
+}
+function conforms(attempt,threshold){
+ return !!attempt?.image&&Number.isFinite(attempt.score)&&Number(attempt.score.toFixed(3))>=threshold
+}
+function viewsForm(){
+ const a=data.asset,review=panels().review,threshold=a.settings.iou
+ for(const {id,attempts,kept} of a.views)review[id]??={attempt:attempts[kept]?kept:attempts.length-1,redo:false,clay:false}
+ const valid=v=>conforms(v.attempts[review[v.id].attempt],threshold)
+ const card=v=>{
+  const {id,attempts}=v,{attempt,redo,clay}=review[id]
+  const label=FACES.find(([key])=>key===id)[1]
+  const shown=attempts[attempt]
+  const tries=attempts.length>1?attempts.map((_,i)=>btn(`attempt-${id}-${i}`,'',`Essai ${i+1}`,'','',pressed(i===attempt))).join(''):''
+  const value=!shown?'Aucun essai':Number.isFinite(shown.score)?ratio(shown.score):'Sans score'
+  return `<figure class="${redo?'redo':''}">${btn('clay-'+id,'',`${pic(clay||!shown?'clay_'+id:shown.image,label)}<em>${clay||!shown?'Argile':'Vue peinte'}</em>`,'compareView','Comparer · '+label,pressed(clay))}
+   <figcaption><b>${label}</b><span class="${valid(v)?'':'low'}">${valid(v)?'':ic('TriangleAlert',14)} ${value}</span></figcaption>
+   <div class="row">${btn('redo-'+id,redo?'Check':'RefreshCw',redo?'À repeindre':'Repeindre','border','',pressed(redo))}${tries}</div></figure>`
+ }
+ const count=Object.values(review).filter(r=>r.redo).length
+ const missing=a.views.some(v=>!v.attempts.length&&!review[v.id].redo)
+ const views=[...a.views].sort((a,b)=>valid(a)-valid(b))
+ popup('Vérifier les vues',`<p>Clique sur une vue pour voir l’argile. Le seuil de ${ratio(threshold)} mesure la forme et le cadrage, pas les couleurs.</p>
+ <div class="reviews">${views.map(card).join('')}</div>
+ ${missing?'<p>Demande une repeinte pour chaque vue absente.</p>':''}
+ ${footer(cancel(),btn('views',count?'RefreshCw':'Check',count?`Repeindre ${plural(count,'vue','vues')}`:'Garder les 6 vues','primary','',missing?'disabled':''))}`,'wide')
+}
+const generationActions={
+ new:newForm,
+ addObject:()=>addObject(),
+ removeObject(_,button){
+  const row=button.closest('.object'),next=row.nextElementSibling??row.previousElementSibling
+  row.remove();numberObjects();next.querySelector('input').focus()
+ },
+ mode(i){saveSettings({mode:+i?'direct':'ideas'})},
+ ref(i){
+  const refs=data.asset.references,r=refs[i]
+  popup(safe(r.name),`<div class="preview"><img src="${safe(r.url)}" alt="Référence"></div>
+  ${footer(btn('shift-'+i+'-left','ArrowLeft','','border','Déplacer à gauche',+i?'':'disabled'),btn('shift-'+i+'-right','ArrowRight','','border','Déplacer à droite',+i<refs.length-1?'':'disabled'),btn('deleteRef-'+i,'Trash','Retirer','border'))}`)
+ },
+ shift(arg){
+  const [i,dir]=arg.split('-'),refs=data.asset.references.slice()
+  refs.splice(+i+(dir==='left'?-1:1),0,...refs.splice(i,1))
+  dialog.close();saveRefs(refs)
+ },
+ deleteRef(i){dialog.close();saveRefs(data.asset.references.filter((_,j)=>j!==+i))},
+ gallery:heroGallery,series:seriesForm,
+ zoomHero(i){
+  const h=data.asset.heroes.find(h=>h.number===+i)
+  popup(safe(h.name),`<div class="preview">${pic(h.image)}</div>${footer(btn('gallery','ArrowLeft','Galerie','border'),btn('pick-'+i,'Check',panels().selected.has(+i)?'Désélectionner':'Sélectionner','primary'))}`,'wide')
+ },
+ pick(i){if(!panels().selected.delete(+i))panels().selected.add(+i);heroGallery()},
+ keep(){
+  const {selected}=panels()
+  if(selected.size!==1||data.asset.group||data.asset.run.hero)return variantsForm()
+  const [number]=selected
+  selected.clear();offerNext=true
+  confirmAction('hero',{number})
+ },
+ reply(name){offerNext=true;confirmAction(name)},
+ face(id,button){panels().front=id;press(button)},
+ front(){offerNext=true;confirmAction('front',{view:panels().front})},
+ clay(id){const r=panels().review[id];r.clay=!r.clay;viewsForm()},
+ redo(id){const r=panels().review[id];r.redo=!r.redo;viewsForm()},
+ attempt(arg){
+  const [id,index]=arg.split('-')
+  Object.assign(panels().review[id],{attempt:+index,clay:false})
+  viewsForm()
+ },
+ views(){
+  const choices=Object.entries(panels().review)
+  panels().review={}
+  offerNext=true
+  confirmAction('views',{keep:Object.fromEntries(choices.map(([id,r])=>[id,r.attempt])),redo:choices.filter(([,r])=>r.redo).map(([id])=>id)})
+ }
+}
+const generationForms={
+ new(){
+  const objects=[...$$('.object')].map(row=>({name:row.querySelector('input').value.trim(),references:localRefs(row.references)}))
+  resetNavigation()
+  confirmAction('create',{objects})
+  location.hash='pipeline'
+  requestAnimationFrame(()=>$('[name=description]')?.focus())
+ },
+ series(form){
+  const references=[...(form.has('inherit')?data.asset.references:[]),...localRefs(form.getAll('images'))]
+  command('series',{description:form.get('description').trim(),count:+form.get('count'),mode:data.asset.settings.mode,references})
+  heroGallery()
+  dialog.scrollTop=dialog.scrollHeight
+ },
+ variants(form){
+  const choices=[...panels().selected].map((number,i)=>({number,name:form.getAll('title')[i].trim()}))
+  panels().selected.clear()
+  offerNext=true
+  confirmAction('variants',{choices,enqueue:form.has('enqueue')})
+ }
+}
+

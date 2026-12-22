@@ -1,176 +1,340 @@
 'use strict'
 // La simulation, sans serveur, pour essayer la page et la tester : `send` reçoit ses réponses et modifie `data`.
 const DEMO = true
-const complete = structuredClone(data) // la reconstruction presque finie, d'où sont tirés les autres moments
 const inHours = (hours) => Date.now() / 1000 + hours * 3600
-const limits = {
+data.limits = {
   ChatGPT: { windows: [{ name: '5 h', used: 71, reset: inHours(3) }, { name: 'Semaine', used: 59, reset: inHours(120) }] },
   Claude: { windows: [{ name: '5 h', used: 34, reset: inHours(2) }, { name: 'Semaine', used: 96, reset: inHours(160) }] },
   Gemini: { windows: null }, // la lecture a échoué
 }
-const upTo = (index, ...latest) => [...latest, ...complete.events.slice(index)]
-// `step` : l'étape en cours, décrite par `state`. Celles d'avant sont faites, celles d'après à venir.
+// Les scénarios restent immobiles jusqu’à un geste. Seuls les calculs déclenchés par ce geste avancent.
 const MOMENTS = {
-  login: {
-    label: 'Connexion à Flow',
-    step: 0,
-    state: { status: 'waiting', question: 'login', finished: 1, summary: '8 idées prêtes', time: '00:41' },
-    data: { heroes: [], events: upTo(11, { time: '14:00:41', text: 'Connexion à Google demandée', tool: 'Flow', level: 'warning' }) },
-  },
-  hero: {
-    label: 'Choix du héros',
-    step: 0,
-    state: { status: 'waiting', question: 'hero', finished: 2, summary: '8 propositions', time: '01:49' },
-    data: { events: upTo(11, { time: '14:01:49', text: 'Huit images reçues', tool: 'Flow' }) },
-  },
-  drive: {
-    label: 'Accès à Drive',
-    step: 1,
-    state: { status: 'waiting', question: 'drive', finished: 2, summary: 'GPU L4 obtenu', time: '00:12' },
-    data: { events: upTo(9) },
-  },
-  raw: {
-    label: 'Calcul du brut',
-    step: 1,
-    state: { status: 'running', finished: 3, summary: 'TRELLIS.2 calcule sur Colab', time: '06:04' },
-    data: { events: upTo(9, { time: '14:02:41', text: 'Accès à Drive validé', tool: 'Colab' }) },
-    next: 'front',
-  },
-  front: {
-    label: 'Avant de l’objet',
-    step: 2,
-    state: { status: 'waiting', question: 'front', finished: 1, summary: '6 rendus argile prêts', time: '00:07' },
-    data: { events: upTo(8) },
-  },
-  paint: {
-    label: 'Peinture des vues',
-    step: 2,
-    state: { status: 'running', finished: 2, summary: '3 vues reçues sur 6', time: '00:38' },
-    data: { views: complete.views.slice(0, 3), events: upTo(7) },
-    next: 'views',
-  },
-  views: {
-    label: 'Choix des vues',
-    step: 2,
-    state: { status: 'waiting', question: 'views', finished: 3, summary: '6 vues à vérifier', time: '01:10' },
-    data: { views: complete.views, events: upTo(7, { time: '14:11:52', text: 'Six vues reçues', tool: 'Flow' }) },
-  },
-  error: {
-    label: 'Erreur',
-    step: 2,
-    state: {
-      status: 'error',
-      finished: 2,
-      summary: 'Peinture interrompue',
-      message: 'Flow est resté inaccessible : la connexion à Google n’a pas été faite en 5 min. Les rendus argile sont gardés.',
-      time: '05:07',
-    },
-    data: { events: upTo(8, { time: '14:16:03', text: 'Flow inaccessible', tool: 'Flow', level: 'error' }) },
-  },
-  rebuild: { label: 'Reconstruction', step: 3, state: {} },
-  done: { label: 'Terminé', step: 4 },
+ multi:'Plusieurs objets actifs', empty:'Projet vide', coffre:'Coffre arrêté', hero:'Galerie de héros', error:'Erreur de connexion',
+ library:'Bibliothèque de 100 objets',
+ draft:'01 · Brouillon incomplet', blocked:'02 · Prérequis manquant', ready:'03 · Prête', queued:'04 · En file',
+ raw:'05 · En cours', views:'06 · À valider', stopping:'07 · Arrêt en cours', stopped:'08 · Arrêtée', failed:'09 · Échec', done:'10 · Terminée',
+ long:'Titre très long', twins:'Deux titres identiques', missing:'Image absente', bare:'Aucune référence',
+ login:'Connexion à Flow', drive:'Accès à Drive', front:'Avant de l’objet', paint:'Peinture des vues', exceptions:'Vues à corriger', rebuild:'Reconstruction',
 }
-let moment = 'rebuild',
-  interrupted = null, // l'étape telle qu'elle était avant « Arrêter »
-  timer
+let moment = 'multi', serial=0
+const timers = new Map()
+const interrupted = new Map()
+const states = {
+ draft:[0,'draft'], ready:[0,'ready'], login:[0,'waiting',1,'login'], hero:[0,'waiting',2,'hero'],
+ queued:[1,'queued'], raw:[1,'running',3], drive:[1,'waiting',2,'drive'], stopped:[1,'stopped',3],
+ stopping:[1,'stopping',3], front:[2,'waiting',1,'front'], paint:[2,'running',2], views:[2,'waiting',3,'views'],
+ error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
+}
+function log(a,text,tool='Démo',level){
+ a.events.unshift({time:new Date().toLocaleTimeString('fr-FR'),text,tool,level})
+}
+function addSeries(a,{description,references,count,mode}){
+ const id=a.series.length+1
+ a.series.push({id,description,references,count,mode})
+ for(const hero of EXAMPLE.heroes.slice(0,count)){
+   a.heroes.push({...hero, number:a.heroes.length+1, image:'p'+hero.number,series:id})
+ }
+ a.run.imageModel=a.settings.model
+}
+function stage(a,i,status,finished=0,question){
+ const s=a.steps[i]
+ Object.assign(s,{status,finished,question})
+ if(status==='queued'){
+   s.reason=['Attend Flow','Attend le GPU Colab','Attend Blender','Attend l’agent'][i]
+   data.queue.push(a.slug)
+ }
+ if(status==='done') s.summary=[`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
+ if(status==='error'){
+   s.message='Flow est resté inaccessible pendant 5 min. Reconnecte-toi à Google. Les rendus argile sont conservés.'
+   log(a,s.message,'Flow','error')
+ }
+}
+function sample(name,state,thumb=null,extra={}){
+ const a={...structuredClone(EXAMPLE),slug:'o'+(++serial),name,thumb,...extra}
+ const [i,status,finished,question]=states[state]
+ a.heroes=[]
+ if(i||question==='hero') addSeries(a,{...a,...a.settings})
+ else {
+   a.description=state==='draft'?'':a.description
+   a.settings.count=4
+ }
+ if(!i) a.run.hero=null
+ else if(thumb) a.run.hero=Number(thumb.slice(1))
+ if(i<3){
+   Object.assign(a,{passes:[],critiques:[],report:null,events:a.events.slice([12,10,8][i])})
+   Object.assign(a.run,{model:false,pass:0,gpu:i===1&&finished>=2?'L4':null,started:null})
+   if(question!=='views') a.views=state==='paint'?a.views.slice(0,3):[]
+ }
+ if(i>=2&&question!=='front') a.run.front='front'
+ if(status==='done') a.run.ended=Date.now()/1000
+ a.steps.forEach((s,j)=>stage(a,j,j<i?'done':'blocked'))
+ stage(a,i,status,finished,question)
+ data.assets.push(a)
+ return a
+}
+function goTo(name){
+ for(const timer of timers.values())clearTimeout(timer)
+ timers.clear()
+ interrupted.clear()
+ moment=name
+ data.queue=[]
+ data.assets=[]
+ data.projects=[{id:'forge',name:'Forge mécanique',folders:[],path:'~/Projets/Forge',output:''},{id:'ruins',name:'Ruines antiques',folders:[],path:'~/Projets/Ruines',output:''}]
+ data.project='forge'
+ if(name==='multi'||name==='library'){
+   data.projects[0].folders=['Sentinelles','Accessoires']
+   const folder='Sentinelles'
+   sample('Robot guerrier','rebuild','p2',{folder})
+   sample('Tour de siège','hero','p1',{folder})
+   sample('Bélier cuirassé','raw','p5',{folder})
+   sample('Canon léger','queued',null,{folder:'Accessoires'})
+   sample('Coffre','stopped',null,{folder:'Accessoires'})
+   const group=sample('Gardiens','hero','p7',{group:true})
+   sample('Golem de forge','views','p7',{parent:group.slug})
+   sample('Garde de porcelaine','done','p3',{parent:group.slug})
+   sample('Duelliste solaire','queued','p6')
+   sample('Colosse des abysses','error','p4')
+   sample('Hussard aérien','done','p8',{project:'ruins'})
+   if(name==='library'){
+    for(let i=10;i<=100;i++)sample('Automate '+pad(i,3),i%9?'done':'hero','p'+(1+i%8))
+   }
+ }else if(name!=='empty'){
+   const state=({coffre:'stopped',failed:'error',bare:'ready',long:'rebuild',missing:'hero',twins:'ready',exceptions:'views',blocked:'draft'})[name]??name
+   const title=name==='coffre'||name==='twins'?'Coffre':name==='long'?'Éclaireur des profondeurs de la forge mécanique, série spéciale avec armure renforcée et deux canons de siège déployables':'Robot guerrier'
+   const a=sample(title,state,['draft','ready','hero','login'].includes(state)||name==='coffre'?null:'p2')
+   if(name==='twins')sample(title,'stopped',null)
+   if(name==='missing')a.missing=['p2']
+   if(name==='exceptions'){
+    a.views[0].attempts[0].score=.95
+    a.views[2].attempts[0].score=.949
+    a.views[4].attempts[0].score=null
+    a.views[5].attempts=[]
+   }
+ }
+ data.asset=data.assets[0]??null
+ resetUI()
+ if(name==='blocked')panels().opened=new Set([1])
+ render()
+}
+function later(a,fn,ms=3000){
+ clearTimeout(timers.get(a))
+ timers.set(a,setTimeout(()=>{fn();render()},ms))
+}
+function finish(a,i){
+ stage(a,i,'done')
+ log(a,a.steps[i].name+' terminée')
+ if(i===3){a.run.model=true;return}
+ stage(a,i+1,'ready')
+ if(a.auto[i+1])start(a)
+}
+function compute(a,i,op){
+ stage(a,i,'running',op)
+ if(i===0)later(a,()=>finish(a,0),1200)
+ if(i===1){
+   a.run.gpu=a.settings.gpu.split(' ')[0]
+   later(a,()=>finish(a,1))
+ }
+ if(i===2)later(a,()=>{
+   a.views=structuredClone(EXAMPLE.views)
+   if(a.settings.autoViews&&a.views.every(v=>conforms(v.attempts[v.kept],a.settings.iou)))finish(a,2)
+   else stage(a,2,'waiting',3,'views')
+ })
+ if(i===3)later(a,()=>{
+   for(const k of ['passes','critiques','report']) a[k]=structuredClone(EXAMPLE[k])
+   a.run.pass=7
+   finish(a,3)
+ },5000)
+}
+function start(a){
+ const i=liveStep(a)
+ a.run.id++
+ log(a,'Démarrage · '+a.steps[i].name)
+ if(i===0){
+   if(a.run.hero)return compute(a,0,3)
+   stage(a,0,'running')
+   later(a,()=>{addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},1500)
+ }else if(i===1)stage(a,1,'waiting',2,'drive')
+ else if(i===2)stage(a,2,'waiting',1,'front')
+ else {a.run.agent=a.settings.agent;compute(a,3,0)}
+}
+function unqueue(a){
+ data.queue=data.queue.filter(id=>id!==a.slug)
+ stage(a,liveStep(a),'ready')
+}
+function resetFrom(a,i){
+ clearTimeout(timers.get(a))
+ if(runStatus(a)==='queued')unqueue(a)
+ a.version++
+ a.steps.forEach((s,j)=>{if(j>=i)stage(a,j,'blocked')})
+ if(!i) {a.run.hero=null;a.thumb=null}
+ if(i<=1)a.run.gpu=null
+ if(i<=2){a.views=[];a.run.front=null}
+ Object.assign(a.run,{pass:0,model:false})
+ Object.assign(a,{passes:[],report:null,critiques:[]})
+ stage(a,i,i||a.description.trim()?'ready':'draft')
+}
+function retain(a,number){
+ const hero=a.heroes.find(h=>h.number===number)
+ const series=a.series.find(s=>s.id===hero.series)
+ a.run.hero=number
+ a.thumb=hero.image
+ a.description=series.description
+ a.references=series.references.slice()
+ stage(a,0,'ready',3)
+}
 
-function goTo(name, { play = false } = {}) {
-  clearTimeout(timer)
-  moment = name
-  const { step, state, data: changes, next } = MOMENTS[name]
-  const { settings, asset } = data
-  const hero = data.run.hero ?? complete.run.hero
-  Object.assign(data, structuredClone(complete), { settings, asset })
-  data.run.hero = step === 0 ? null : hero
-  if (step < 3) {
-    Object.assign(data, { passes: [], critiques: [], views: [], report: null })
-    Object.assign(data.run, { pass: 0, model: false })
-    if (step === 0) data.run.gpu = null
+// Les commandes d’objet portent project, asset (slug) et run (id d’exécution).
+// Les actions locales (ouverture de panneau, focus…) restent dans l’interface.
+const replies={
+ // select : asset à afficher. project seul sélectionne le premier objet du projet.
+ select(a,{project}){
+  data.project=project
+  data.asset=a??library()[0]??null
+ },
+ // project : name pour un projet vide, ou path et output pour le projet ouvert.
+ project(a,{name,path,output}){
+  if(name){
+    data.projects.push({name,id:'p'+(++serial),folders:[],path:'~/Projets/'+name,output:''})
+    replies.select(null,{project:data.projects.at(-1).id})
+  }else Object.assign(project(),{path,output})
+ },
+ // create : objects = [{name, references}], ordre de saisie conservé.
+ create(a,{objects}){
+   const created=objects.map(o=>sample(o.name,'draft',null,{project:data.project,references:o.references}))
+   data.asset=created[0]
+ },
+ // edit : changes contient le titre (name), le dossier (folder), description ou references.
+ edit(a,{changes}){
+  Object.assign(a,changes)
+  if(a.folder&&!project().folders.includes(a.folder))project().folders.push(a.folder)
+  if('description'in changes&&['draft','ready','queued'].includes(runStatus(a))&&!liveStep(a)){
+   if(!a.description.trim()&&runStatus(a)==='queued')unqueue(a)
+   if(runStatus(a)!=='queued')stage(a,0,a.description.trim()?'ready':'draft')
   }
-  Object.assign(data, structuredClone(changes))
-  data.steps = data.steps.map((item, i) => {
-    if (i < step) return { ...item, status: 'done' }
-    if (i > step) return { ...item, status: 'todo', time: '' }
-    return { ...item, ...state }
-  })
-  data.assets[0].status = runStatus()
-  render()
-  // Après une réponse, la démo enchaîne ; choisie dans le menu, une situation reste affichée.
-  if (play && next) timer = setTimeout(goTo, 5000, next, { play })
+ },
+ // trash : trashed vrai retire l’objet, faux le restaure sans le relancer.
+ trash(a,{trashed}){
+  if(runStatus(a)==='queued')unqueue(a)
+  a.trashed=trashed
+  if(trashed&&data.asset===a)data.asset=library()[0]??null
+ },
+ // duplicate : step = indice de départ, ou pass = passe à conserver.
+ duplicate(a,{step,pass}){
+  const copy=structuredClone(a)
+  Object.assign(copy,{name:a.name+' · copie',slug:'o'+(++serial),parent:null,events:[]})
+  data.assets.push(copy)
+  data.asset=copy
+  if(pass){truncate(copy,pass);stage(copy,3,'ready')}
+  else resetFrom(copy,step)
+ },
+ // settings : changes contient uniquement les champs modifiés de l’objet.
+ settings(a,{changes}){Object.assign(a.settings,changes)},
+ // machine : changes contient les préférences partagées.
+ machine(a,{changes}){Object.assign(data.machine,changes)},
+ // auto : step (1 à 3), enabled (booléen), sans départ rétroactif.
+ auto(a,{step,enabled}){a.auto[step]=enabled},
+ // start : step prêt à lancer. enqueue : assets = slugs prêts du lot.
+ start(a,{step}){if(step===liveStep(a)&&runStatus(a)==='ready')start(a)},
+ enqueue(a,{assets}){
+   for(const id of assets){
+    const target=findAsset(id)
+    if(runStatus(target)==='ready')stage(target,liveStep(target),'queued')
+   }
+ },
+ // move : before = slug de la ligne suivante, null pour la fin. dequeue : cible seule.
+ move(a,{before}){
+  data.queue=data.queue.filter(id=>id!==a.slug)
+  data.queue.splice(before?data.queue.indexOf(before):data.queue.length,0,a.slug)
+ },
+ dequeue:unqueue,
+ // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
+ login(a){addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},
+ drive(a){compute(a,1,3)},
+ // series : nouvelle description, references, count et mode, sans changer le héros actif.
+ series(a,inputs){addSeries(a,inputs)},
+ // hero : number identifie l’image, même entre séries.
+ hero(a,{number}){retain(a,number);start(a)},
+ // variants : choices = [{number,name}], enqueue lance ou laisse prêt au détourage.
+ variants(a,{choices,enqueue}){
+  let group=a
+  if(a.parent)group=findAsset(a.parent)
+  else if(a.run.hero){
+    group={...structuredClone(a),slug:'o'+(++serial)}
+    data.assets.push(group)
+    a.parent=group.slug
+  }
+  group.group=true
+  for(const {name,number} of choices){
+   const child=structuredClone(a)
+   Object.assign(child,{slug:'o'+(++serial),parent:group.slug,group:false,name,events:[]})
+   resetFrom(child,0)
+   retain(child,number)
+   data.assets.push(child)
+   if(enqueue)stage(child,0,'queued',3)
+  }
+  data.asset=group
+ },
+ // front : view est la clé du rendu d’argile.
+ front(a,{view}){a.run.front=view;compute(a,2,2)},
+ // views : keep associe face et indice d’essai, redo liste les faces à repeindre explicitement.
+ views(a,{keep,redo}){
+  for(const v of a.views){
+   v.kept=keep[v.id]
+   if(redo.includes(v.id)){
+    v.kept=v.attempts.push({image:v.id,score:.99})-1
+   }
+   v.image=v.attempts[v.kept]?.image
+  }
+  if(!redo.length)finish(a,2)
+  else notify('Nouvel essai simulé. Vérifie les vues.')
+ },
+ // stop et resume : cible seule. Conserver la question ou l’opération interrompue.
+ stop(a){
+  const i=liveStep(a),s=a.steps[i]
+  interrupted.set(a,{...s})
+  stage(a,i,'stopping',s.finished)
+  later(a,()=>{stage(a,i,'stopped',s.finished);log(a,'Travail arrêté')},900)
+ },
+ resume(a){
+  const i=liveStep(a),s=interrupted.get(a)??a.steps[i]
+  if(s.question)a.steps[i]={...s}
+  else if(i===0&&!a.run.hero)start(a)
+  else compute(a,i,s.finished)
+  log(a,'Travail repris')
+ },
+ // rerun : étape step et nouveaux settings à appliquer après confirmation.
+ rerun(a,{step,settings}){resetFrom(a,step);a.settings=settings;start(a)},
+ // restart : numéro pass et message facultatif pour l’agent.
+ restart(a,{pass,message}){
+  clearTimeout(timers.get(a))
+  truncate(a,pass)
+  a.run.id++
+  stage(a,3,'running',1)
+  log(a,`Reprise à la passe ${pad(pass,3)} · ${message}`,'Reconstruction')
+ },
 }
-const play = (name) => goTo(name, { play: true })
+function truncate(a,pass){
+ a.passes.length=pass
+ a.critiques=a.critiques.filter(c=>c.pass<pass)
+ Object.assign(a.run,{pass,model:false})
+ a.report=null
+ a.version++
+}
+function send(name,content={}){
+ // scenario : name est la clé du menu Démo. ui : commande locale et argument du bouton.
+ if(name==='scenario')return goTo(content.name)
+ if(name==='ui')return handleUI(content)
+ const a=findAsset(content.asset)
+ if(content.run!=null && (a?.project!==content.project||a.run.id!==content.run))return notify('Cette exécution a changé.')
+ replies[name](a,content)
+ // Un champ en cours de saisie garde son nœud jusqu’au prochain dessin.
+ if(!['edit','settings','machine'].includes(name))render()
+}
+function demoMenu(){
+ return `<div class="online row"><i></i>Démo ${listButton('moment','Scénario',moment,Object.entries(MOMENTS).map(([value,text])=>({value,text})),name=>send('scenario',{name}))}</div>`
+}
+async function modelBytes(){
+ await loadScript('media/robot.js')
+ return Uint8Array.from(atob(window.robotGLB),c=>c.charCodeAt(0)).buffer
+}
 
-const REPLIES = {
-  login: () => play('hero'),
-  hero({ number }) {
-    const waiting = data.steps[0].status === 'waiting'
-    data.run.hero = number
-    if (waiting) play('drive')
-    else render()
-    notify(`Héros ${pad(number)} retenu dans la démo.`)
-  },
-  series: () => notify('Nouvelle série simulée.'),
-  drive: () => play('raw'),
-  front: () => play('paint'),
-  views({ keep, redo }) {
-    if (!redo.length) {
-      play('rebuild')
-      return
-    }
-    for (const view of data.views) {
-      view.kept = keep[view.id]
-      if (redo.includes(view.id)) view.kept = view.attempts.push({ ...view.attempts.at(-1) }) - 1
-    }
-    render()
-    notify('Nouvel essai simulé, avec la même image.')
-  },
-  stop() {
-    clearTimeout(timer)
-    const step = data.steps[liveStep()]
-    interrupted = { ...step }
-    step.status = 'stopped'
-    addEvent('Travail arrêté', 'Démo')
-    render()
-  },
-  resume() {
-    if (data.steps[liveStep()].status === 'error') {
-      play('paint')
-      return
-    }
-    data.steps[liveStep()] = interrupted
-    addEvent('Travail repris', 'Démo')
-    render()
-  },
-  restart({ pass, message }) {
-    data.passes.length = pass
-    data.critiques = data.critiques.filter((critique) => critique.pass < pass)
-    Object.assign(data.steps[REBUILD], { status: 'running', finished: 1, summary: `Passe ${pad(pass, 3)}` })
-    Object.assign(data.run, { pass, model: false })
-    data.report = null
-    addEvent(`Reprise à la passe ${pad(pass, 3)}${message ? ` : « ${message} »` : ''}`, 'Reconstruction')
-    render()
-    notify('Reprise simulée · Choisis un moment de la démo pour retrouver toutes les passes.')
-  },
-  rerun({ step }) {
-    play(['hero', 'drive', 'front', 'rebuild'][step])
-    notify('Relance simulée · Aucun fichier modifié.')
-  },
-  launch: () => notify('Simulé · Aucune tâche lancée.'),
-  settings: () => {},
-}
-/** Transmet une réponse ou un ordre de l'utilisateur. */
-function send(name, content = {}) {
-  REPLIES[name](content)
-}
-function addEvent(text, tool) {
-  data.events.unshift({ time: new Date().toLocaleTimeString('fr-FR'), text, tool })
-}
-const demoMenu = () =>
-  `<div class="online row"><i></i> Démo ${listButton('moment', 'Scénario', moment,
-    Object.entries(MOMENTS).map(([value, { label }]) => ({ value, text: label })), goTo)}</div>`
-const showAsset = () => {}
-/** Le modèle pèse 7 Mo en texte : chargé au premier besoin seulement. */
-async function modelBytes() {
-  await loadScript('media/robot.js')
-  return Uint8Array.from(atob(window.robotGLB), (c) => c.charCodeAt(0)).buffer
-}

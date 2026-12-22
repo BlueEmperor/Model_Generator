@@ -1,12 +1,10 @@
 'use strict'
-// Les écrans Pipeline et Atelier, les fenêtres et les actions. Le Graphe est dans graph.js. Les données (`data`) et l'envoi
-// des réponses (`send`) viennent de live.js, ou de data.js et demo.js pour la démonstration.
 const $ = (s) => document.querySelector(s)
 const $$ = (s) => document.querySelectorAll(s)
 const app = $('#app'),
   dialog = $('#dialog'),
   toast = $('#toast')
-const SCREENS = { pipeline: 'PanelsTopLeft', graphe: 'Workflow', atelier: 'Columns2' }
+const SCREENS = { pipeline: 'PanelsTopLeft', suivi: 'Activity', atelier: 'Columns2' }
 const FACES = [
   ['front', 'Avant'],
   ['back', 'Arrière'],
@@ -18,9 +16,9 @@ const FACES = [
 const STATUS = {
   todo: { label: 'À venir', icon: 'Circle' },
   running: { label: 'En cours', icon: 'LoaderCircle' },
-  waiting: { label: 'À toi', icon: 'CircleHelp' },
+  waiting: { label: 'À valider', icon: 'CircleHelp' },
   stopped: { label: 'Arrêtée', icon: 'Square' },
-  error: { label: 'Erreur', icon: 'TriangleAlert' },
+  error: { label: 'Échec', icon: 'TriangleAlert' },
   done: { label: 'Terminée', icon: 'CircleCheck' },
 }
 // Ce que la pipeline peut demander pendant une étape.
@@ -31,7 +29,7 @@ const QUESTIONS = {
     button: 'Voir la marche à suivre',
     open: loginForm,
   },
-  hero: { title: 'Choisis le héros', text: 'Il fixe la forme et les couleurs de tout le reste.', button: 'Voir les propositions', open: heroGallery },
+  hero: { title: 'Choisis le héros', text: 'Il fixe la forme et les couleurs de tout le reste.', button: 'Choisir le héros', open: heroGallery },
   drive: {
     title: 'Autorise l’accès à Drive',
     text: 'Google redemande ton accord à chaque session Colab.',
@@ -39,29 +37,20 @@ const QUESTIONS = {
     open: driveForm,
   },
   front: { title: 'Confirme l’avant de l’objet', text: 'Les six vues seront peintes d’après cette orientation.', button: 'Choisir l’avant', open: frontForm },
-  views: { title: 'Vérifie les vues', text: 'Garde celles qui te vont, ou demande un nouvel essai.', button: 'Voir les vues', open: viewsForm },
+  views: { title: 'Vérifie les vues', text: 'Garde celles qui te vont, ou demande un nouvel essai.', button: 'Vérifier les vues', open: viewsForm },
 }
 // Ce que la page ajoute à chaque étape : icône, réglages et bouton des trois premières.
 const STEP_UI = [
   { icon: 'Images', settings: ['model', 'count', 'cut'], action: 'gallery', actionLabel: 'Choisir le héros' },
   { icon: 'Box', settings: ['gpu', 'quality', 'texture', 'faces'], action: 'image-raw', actionLabel: 'Voir le brut' },
-  { icon: 'Scan', settings: ['clay', 'iou'], action: 'faces', actionLabel: 'Vérifier les vues' },
+  { icon: 'Scan', settings: ['clay', 'iou', 'autoViews'], action: 'faces', actionLabel: 'Vérifier les vues' },
   { icon: 'Boxes', settings: ['agent', 'agentModel', 'effort'] },
 ]
 const REBUILD = 3 // indice de la reconstruction
 const SERVICES = ['blender', 'agy', 'chrome', 'port', 'profile', 'retry', 'wait']
-const PROFILES = {
-  Rapide: { count: 2, model: 'Nano Banana 2 Lite', texture: '2048' },
-  Équilibré: { count: 4, model: 'Nano Banana 3', texture: '4096' },
-  Qualité: { count: 8, model: 'Nano Banana 3', texture: '4096' },
-  Debug: { count: 1, model: 'Nano Banana 2.1', texture: '1024' },
-}
-const CUSTOM = 'Personnalisé'
-const profileOf = (settings) =>
-  Object.keys(PROFILES).find((name) => Object.entries(PROFILES[name]).every(([key, value]) => settings[key] === value)) ?? CUSTOM
 // Une liste d'options, un nombre borné, ou un texte libre.
 const FIELDS = {
-  style: { label: 'Profil', options: Object.keys(PROFILES) },
+  autoViews:{label:"Validation"},
   output: { label: 'Copie du GLB', placeholder: 'Aucune · Ex. ~/Modèles' },
   model: { label: 'Modèle d’image', options: ['Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite'] },
   count: { label: 'Propositions', min: 1, max: 8 },
@@ -90,353 +79,25 @@ let screen = 'pipeline',
   latestPass = 0, // la dernière passe connue : l'Atelier la suit s'il l'affichait
   shownSlug = null, // l'objet affiché au dernier dessin
   reference = 'hero', // ce à quoi l'Atelier la compare
-  split = 49, // position du curseur de comparaison, en %
-  pickedHero = 1, // choix en cours dans la galerie
-  pickedFront = 'front', // choix en cours de l'avant
-  review = {} // choix en cours des vues : { vue: { attempt, redo, clay } }
-const opened = new Set() // étapes dépliées
-
+  split = 49; // position du curseur de comparaison, en %
 const safe = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const pad = (n, size = 2) => String(n).padStart(size, '0')
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`
 const percent = (n) => n.toFixed(1).replace('.', ',') + ' %'
-const ratio = (n) => n.toFixed(2).replace('.', ',')
+const ratio = (n) => n.toFixed(3).replace('.', ',')
 const integer = (n) => n.toLocaleString('fr-FR')
 
 const ic = (name, size = 17, cls = '') =>
   `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`
-/** Une image : le serveur donne la liste de celles qui existent, la démonstration les a toutes. */
-const has = (id) => !data.media || id in data.media
-const pic = (id, alt = '') =>
-  has(id) ? `<img draggable="false" src="${data.media ? safe(data.media[id]) : `media/${id}.webp`}" alt="${safe(alt)}">` : `<span class="missing">${safe(alt)}</span>`
 /** `action` : une clé de ACTIONS, suivie si besoin de « -argument ». `label` est du HTML. */
 const btn = (action, icon, label = '', cls = '', title = '', attributes = '') =>
-  `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${action}" ${title ? `title="${title}" aria-label="${title}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
+  `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${safe(action)}" ${title ? `title="${safe(title)}" aria-label="${safe(title)}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
 const pressed = (on) => `aria-pressed="${on}"`
 const mark = `<svg width="33" height="36" viewBox="0 0 36 38" fill="currentColor"><path d="M1 10 18 0l17 10-7 4L18 8l-10 6z"/><path d="M1 13l7 4v7l8.5 5V37L1 28zM35 13l-7 4v7l-8.5 5V37L35 28z"/><path d="m18 11 7.5 4.5-7.5 4.3-7.5-4.3zM10.5 18l6 3.5v5l-6-3.5zM25.5 18l-6 3.5v5l6-3.5z"/></svg>`
-/** L'indice de la première étape non terminée, ou -1. */
-const liveStep = () => data.steps.findIndex((step) => step.status !== 'done')
-const runStatus = () => data.steps[liveStep()]?.status ?? (data.steps.length ? 'done' : 'todo')
 const statusIcon = (status) => ic(STATUS[status].icon, 17, status === 'running' ? 'spin' : '')
-const pill = () => `<span class="pill ${runStatus()}"><i></i>${STATUS[runStatus()].label}</span>`
-/** L'état du travail, ou le bouton qui mène à la question en attente ou à l'erreur. */
-function callout() {
-  const status = runStatus()
-  if (status === 'waiting') return btn('answer', 'CircleHelp', QUESTIONS[data.steps[liveStep()].question].title, 'attention')
-  if (status === 'error') return btn('answer', 'TriangleAlert', 'Voir l’erreur', 'attention failed')
-  return pill()
-}
-function controls() {
-  const stop = btn('stop', 'Square', 'Arrêter', 'border'),
-    resume = btn('resume', 'Play', 'Reprendre', 'border')
-  const main = {
-    todo: '',
-    running: stop,
-    waiting: stop,
-    stopped: resume,
-    error: resume,
-    done: btn('download', 'Download', 'GLB', 'primary'),
-  }[runStatus()]
-  return `<div class="row controls">${main}</div>`
-}
-
-function header() {
-  const links = Object.entries(SCREENS).map(
-    ([name, icon]) =>
-      `<a href="#${name}" ${name === screen ? 'aria-current="page"' : ''}>${ic(icon, 16)}${name[0].toUpperCase() + name.slice(1)}</a>`,
-  )
-  return `<header>
-  <div class="row"><div class="brand">${mark}<span>Model Generator</span><small>V2</small></div>${assetSelect()}</div>
-  <nav aria-label="Écrans">${links.join('')}</nav>
-  <div class="row tools">${DEMO ? '<span class="demo">Démo</span>' : ''}${btn('settings', 'SlidersHorizontal', '', 'jump', 'Voir les réglages')}${btn('new', 'Plus', '<span>' + (draft ? 'Mon brouillon' : 'Nouvelle génération') + '</span>', 'primary', 'Nouvelle génération', launching ? 'disabled' : '')}</div>
-</header>`
-}
-/** Les objets, avec leur état s'il demande quelque chose. */
-function assetSelect() {
-  if (!data.asset) return ''
-  const items = data.assets.map(({ slug, name, status }) => ({
-    value: slug, text: name, hint: STATUS[status].label, icon: `<i class="state ${status}"></i>`,
-  }))
-  return listButton('assetSelect', 'Objet affiché', data.asset.slug, items, showAsset)
-}
-/** Le temps écoulé depuis le lancement, ou sa durée. Mis à jour chaque seconde sans redessiner la page. */
-function elapsed() {
-  const { started, ended } = data.run
-  if (!started) return ''
-  const seconds = Math.max(0, Math.round((ended ?? Date.now() / 1000) - started))
-  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60]
-  return (hours ? hours + ':' : '') + pad(minutes) + ':' + pad(seconds % 60)
-}
-setInterval(() => document.querySelectorAll('.elapsed').forEach((time) => (time.textContent = elapsed())), 1000)
-const clock = (icon) => (data.run.started ? `${ic(icon, 15)} <time class="elapsed">${elapsed()}</time>` : '')
-
-function dock() {
-  const { gpu } = data.run
-  const total = (level) => data.events.filter((event) => event.level === level).length
-  const errors = total('error'),
-    warnings = total('warning')
-  const latest = data.events[0]
-  const activity = latest ? btn('console', 'Activity', `<span>${safe(latest.text)}</span>`, 'latest', 'Voir l’activité') : ''
-  const lost = !DEMO && offline ? `<b class="error">Le serveur ne répond pas : relance « uv run main.py ».</b>` : ''
-  return `<footer>${btn('logs', 'Terminal', 'Console ' + ic(consoleTab ? 'ChevronDown' : 'ChevronUp', 14), '', '', `aria-expanded="${!!consoleTab}"`)}<span class="sep"></span><span class="${errors ? 'error' : ''}">${ic(errors ? 'TriangleAlert' : 'CircleCheck', 15)} ${plural(errors, 'erreur', 'erreurs')}</span><span class="warning">${ic('TriangleAlert', 15)} ${plural(warnings, 'avertissement', 'avertissements')}</span>${lost}<div class="grow"></div>${activity}<div class="grow"></div>${DEMO ? demoMenu() + '<span class="sep"></span>' : ''}${gpu ? `<span>${ic('Cpu', 15)} ${safe(gpu)}</span>` : ''}<span>${clock('Timer')}</span></footer>`
-}
-
-// --- Pipeline ---
-/** Les 4 premières propositions, dont toujours celle qui est choisie. */
-function heroThumbs() {
-  const { hero } = data.run
-  const numbers = data.heroes.slice(0, 4).map(({ number }) => number)
-  if (hero && !numbers.includes(hero) && has('p' + hero)) numbers[Math.min(3, numbers.length)] = hero
-  return numbers.map((n) => 'p' + n)
-}
-/** Les images déjà produites par une étape. */
-function images(i) {
-  const { run, steps, views } = data
-  if (i === 0) return data.heroes.length ? heroThumbs() : steps[0].status === 'done' ? ['hero'] : []
-  if (i === 1) return steps[1].status === 'done' && has('raw') ? ['raw'] : []
-  if (i === 2) return views.filter(({ image }) => image).map(({ image }) => image)
-  return run.pass ? ['r' + run.pass] : []
-}
-function strip(i) {
-  const thumbs = images(i).map((id) => `<span class="${id === 'p' + data.run.hero ? 'picked' : ''}">${pic(id)}</span>`)
-  const more = i === 0 && data.heroes.length > 4 ? `<b>+${data.heroes.length - 4}</b>` : ''
-  return thumbs.length ? `<div class="strip g${i}">${thumbs.join('')}${more}</div>` : ''
-}
-/** Ce que l'étape attend de l'utilisateur, ou ce qui l'a arrêtée. */
-function notice({ status, question, message }) {
-  if (status === 'waiting') {
-    const { title, text, button } = QUESTIONS[question]
-    return `<div class="notice waiting">${statusIcon(status)}<p><b>${title}</b>${text}</p>${btn('answer', '', button, 'attention')}</div>`
-  }
-  if (status === 'error')
-    return `<div class="notice error" role="alert">${statusIcon(status)}<p><b>L’étape a échoué</b>${safe(message)}</p>${btn('console', '', 'Voir la console', 'border')}${btn('resume', 'RotateCcw', 'Réessayer', 'border')}</div>`
-  return ''
-}
-function taskList({ tasks, status, finished }) {
-  const item = (task, i) => {
-    const state = status === 'done' || i < finished ? 'done' : i === finished ? status : 'todo'
-    return `<span class="${state}">${statusIcon(state)} ${safe(task)}</span>`
-  }
-  return `<div class="tasklist">${tasks.map(item).join('')}</div>`
-}
-/** L'en-tête d'une carte, laissé ouvert pour y ajouter un bouton. */
-function stepHead(i, end) {
-  const { name, status, time, summary } = data.steps[i]
-  const text = status === 'todo' ? STATUS.todo.label : (summary ?? '')
-  return `<div class="head"><div class="tile s${i}">${ic(STEP_UI[i].icon, 21)}</div>
- <div class="grow"><h3><span>${pad(i + 1)}</span> ${safe(name)}</h3><p>${safe(text)}</p></div>
- ${end}<time>${safe(time)}</time>`
-}
-/** Le bouton de l'étape a quelque chose à montrer. */
-const usable = (i) => (i === 0 ? data.heroes.length : images(i).length) > 0
-function rerunButton(i) {
-  if (!i && !data.run.imageModel && !data.heroes.length) return ''
-  return btn('rerun-' + i, 'RotateCcw', '', 'rerun', 'Relancer depuis ' + safe(data.steps[i].name))
-}
-function stepCard(i) {
-  const step = data.steps[i], { status } = step
-  if (status === 'todo') return `<article class="stage todo">${stepHead(i, '')}</div></article>`
-  if (i === REBUILD) return rebuildStep()
-  const { action, actionLabel } = STEP_UI[i]
-  if (status !== 'done')
-    return `<article class="stage live ${status}">
-    ${stepHead(i, strip(i) + pill())}${rerunButton(i)}</div>
-    <div class="detail">${taskList(step)}${notice(step)}</div></article>`
-  const open = opened.has(i)
-  const preview = usable(i) ? btn(action, '', strip(i), 'previewLink', actionLabel) : strip(i)
-  return `<article class="stage">
-    ${stepHead(i, preview)}${rerunButton(i)}${btn('expand-' + i, open ? 'ChevronUp' : 'ChevronDown', '', '', 'Détails de l’étape', `aria-expanded="${open}"`)}</div>
-    <div class="detail" ${open ? '' : 'hidden'}>${taskList(step)}
-    <div class="row">${usable(i) ? btn(action, 'Eye', actionLabel, 'border') : ''}${btn('rerun-' + i, 'RotateCcw', 'Relancer ici', 'border')}</div></div>
-    </article>`
-}
 const axes = `<svg class="axes" width="57" height="54" viewBox="0 0 57 54"><g stroke-width="1.5"><path stroke="#68b8ff" d="M25 29V11"/><path stroke="#ef848c" d="M25 29l19 8"/><path stroke="#81d69a" d="M25 29 10 39"/></g><circle cx="25" cy="29" r="3" fill="#aaa"/><g font-size="10" font-weight="600"><text x="22" y="10" fill="#68b8ff">Z</text><text x="45" y="42" fill="#ef848c">X</text><text x="2" y="45" fill="#81d69a">Y</text></g></svg>`
 const NO_PASS = 'Aucune passe pour l’instant'
-function rebuildStep() {
-  const { run, passes } = data
-  const step = data.steps[REBUILD],
-    pass = passes[run.pass - 1]
-  const viewport = pass
-    ? `<div class="floor"></div>${pic('r' + run.pass, 'Reconstruction : ' + data.asset.name)}${axes}
- ${run.model ? btn('viewer', 'Box', 'Vue 3D', 'overlay') : ''}${btn('image-r' + run.pass, 'Maximize2', '', 'overlay expand', 'Agrandir le rendu')}`
-    : `<p class="empty">${NO_PASS}</p>`
-  const metrics = pass
-    ? `<div class="metrics"><span>${ic('Triangle', 15)} ${integer(pass.triangles)} triangles</span><span>${ic('ScanLine', 16)} ${percent(pass.score)} de recouvrement</span></div>`
-    : ''
-  const task = (name, i) => {
-    const current = step.status !== 'done' && i === step.finished
-    const state = step.status === 'done' || i < step.finished ? 'done' : current ? step.status : 'todo'
-    return `<div class="${current ? 'last' : state}">${statusIcon(state)}${safe(name)}</div>`
-  }
-  return `<article class="stage live ${step.status}">
- ${stepHead(REBUILD, pill())}${rerunButton(REBUILD)}</div>
- <div class="actbody">
- <div class="viewport">
- ${viewport}
- </div><div class="subtasks">
- <h4>Progression</h4>
- ${step.tasks.map(task).join('')}
- ${btn('atelier', 'Columns2', 'Comparer les passes', 'border')}
- </div></div>
- ${notice(step)}${metrics}
- </article>`
-}
-function pipeline() {
-  if (draft) return `<div class="pipeline">${preparation()}${inspector()}</div>`
-  if (!data.asset) {
-    if (!data.settings.model) return nothing()
-    return `<div class="pipeline"><main class="welcome"><div>${mark}<h1>Aucun objet pour l’instant</h1>
-      <p>Décris ton premier objet et ajoute des images de référence.</p>
-      ${btn('new', 'Plus', 'Nouvelle génération', 'primary')}</div></main>${inspector()}</div>`
-  }
-  const { asset, steps } = data
-  const finished = steps.filter((step) => step.status === 'done').length
-  return `<div class="pipeline"><main><div class="track">
- <div class="row heading"><div class="grow"><div class="crumb">${ic('FolderOpen', 15)} Objets ${ic('ChevronRight', 14)} ${safe(asset.slug)}</div><h1>${safe(asset.name)}</h1></div>
- ${btn('history', 'History', '', 'border', 'Historique')}${btn('files', 'Folder', '', 'border', 'Fichiers')}${controls()}</div>
- <div class="row overall"><b>${finished} sur ${steps.length} étapes terminées</b><div class="bars">${steps.map((step) => `<i class="${step.status}"></i>`).join('')}</div>${clock('Clock3')}</div>
- ${steps.map((_, i) => stepCard(i)).join('')}
- </div></main>${inspector()}</div>`
-}
-
-// --- Atelier ---
-/** L'évolution du score, dans un cadre de 266 × 78. */
-function curve() {
-  const scores = data.passes.map((pass) => pass.score)
-  const low = Math.min(...scores),
-    range = Math.max(...scores) - low || 1
-  const points = scores.map((score, i) => [
-    7 + (i * 252) / Math.max(1, scores.length - 1),
-    66 - ((score - low) / range) * 54,
-  ])
-  const dots = points.map(([x, y], i) => {
-    const on = i === shownPass - 1
-    return `<circle cx="${x}" cy="${y}" r="${on ? 4.7 : 2.7}" fill="${on ? 'currentColor' : 'var(--panel)'}" stroke="currentColor" stroke-width="2"/>`
-  })
-  return `<svg viewBox="0 0 266 78" role="img" aria-label="Évolution du recouvrement par passe"><defs><linearGradient id="wash" x1="0" y1="0" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".24"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>
- <path d="M7 12H259M7 39H259M7 66H259" stroke="var(--line)" stroke-dasharray="3 4"/>
- <path fill="url(#wash)" d="M${points[0][0]} 76 L${points.join(' ')} V76Z"/><polyline points="${points.join(' ')}" fill="none" stroke="currentColor" stroke-width="2"/>
- ${dots.join('')}</svg>`
-}
-function critiqueSummary() {
-  const { critiques, report } = data
-  const entry = (action, icon, label) => btn(action, '', `<span>${ic(icon, 18)} ${label}</span>${ic('ArrowUpRight', 17)}`, 'review')
-  const list = critiques.length ? entry('critique', 'MessageSquareText', plural(critiques.length, 'critique reçue', 'critiques reçues')) : '<p>Aucune critique pour l’instant.</p>'
-  return list + (report ? entry('report', 'FileText', 'Rapport de l’agent') : '')
-}
-function atelier() {
-  const { run, passes } = data
-  const pass = passes[shownPass - 1]
-  if (!pass)
-    return `<div class="atelier"><section class="studio"><div class="row atop"><h1>${safe(data.asset.name)}</h1><div class="grow"></div>${callout()}</div><p class="empty">${NO_PASS}</p></section></div>`
-  const references = [['hero', 'Héros 2D'], ['raw', 'Brut 3D'], ...passes.map((_, i) => ['r' + (i + 1), 'Passe ' + pad(i + 1)])]
-  const film = passes.map(
-    (_, i) =>
-      `<button type="button" data-a="pass-${i + 1}" aria-label="Passe ${pad(i + 1)}" ${pressed(i + 1 === shownPass)}>${pic('r' + (i + 1))}<span>${pad(i + 1)}</span></button>`,
-  )
-  return `<div class="atelier"><section class="studio">
- <div class="row atop"><h1>${safe(data.asset.name)}</h1>${btn('history', 'History', '', '', 'Historique')}<div class="grow"></div>
- ${run.model ? btn('viewer', 'Box', 'Modèle 3D', 'border') + btn('download', 'Download', 'GLB', 'primary') : callout()}</div>
- <div class="compare" style="--at:${split}%">
- <div class="comphead">${listButton('reference', 'Référence à comparer', reference,
-    references.map(([value, text]) => ({ value, text, icon: ic(value === 'hero' ? 'Image' : 'Box', 16) })),
-    (value) => { reference = value; render() })}<b>Passe ${pad(shownPass)}</b></div>
- <div class="half">${pic('r' + shownPass, 'Rendu de la passe ' + shownPass)}</div><div class="half before">${pic(reference, 'Référence')}</div>
- <div class="handle">${ic('ChevronsLeftRight', 23)}</div>
- <input id="scrub" aria-label="Séparation des deux rendus" type="range" min="0" max="100" step="any" value="${split}">
- <div class="modes">${btn('split-100', 'PanelLeft', '', '', 'Référence seule')}${btn('split-50', 'Columns2', '', '', 'Superposer')}${btn('split-0', 'PanelRight', '', '', 'Rendu seul')}</div>
- ${btn('image-r' + shownPass, 'Maximize2', '', 'big', 'Agrandir la passe')}</div>
- <div class="row hist"><h3>Historique des passes</h3><div class="grow"></div><small>${pad(shownPass)} / ${pad(passes.length)}</small>${btn('prev', 'ArrowLeft', '', 'border', 'Passe précédente')}${btn('next', 'ArrowRight', '', 'border', 'Passe suivante')}</div>
- <div class="film">${film.join('')}</div></section>
- <aside class="report"><div class="row"><h4>Reconstruction</h4>${btn('inspect-' + REBUILD, 'SlidersHorizontal', '', '', 'Paramètres')}</div>
- <h2>Passe <span>${pad(shownPass)}</span></h2>
- <div class="stats"><h4>Silhouette du héros</h4><strong>${percent(pass.score)}</strong>${curve()}
- <div class="row"><span>Triangles</span><b>${integer(pass.triangles)}</b></div><div class="row"><span>Pièces non étanches</span><b>${pass.open}</b></div></div>
- <h4>Avis de l’agent</h4>
- ${critiqueSummary()}
- ${run.model ? btn('image-sheet', 'GalleryHorizontal', 'Planche finale', 'border') : ''}
- ${btn('restart', 'RotateCcw', 'Repartir de cette passe', 'primary')}</aside></div>`
-}
-
-// --- Console ---
-const consoleTabs = () => ({
-  Activité: () => true,
-  Flow: (event) => event.tool === 'Flow',
-  Colab: (event) => event.tool === 'Colab',
-  Blender: (event) => event.tool === 'Blender',
-  Reconstruction: (event) => event.tool === 'Reconstruction',
-  Avertissements: (event) => !!event.level,
-})
-function consolePanel() {
-  const tabs = consoleTabs()
-  const entries = data.events.filter(tabs[consoleTab])
-  return `<section class="console"><div class="row">${Object.keys(tabs)
-    .map((name) => btn('log-' + safe(name), '', safe(name), '', '', pressed(name === consoleTab)))
-    .join('')}<div class="grow"></div>${btn('logs', 'X', '', 'shut', 'Fermer')}</div>
- ${entries.map(({ time, text, tool, level }) => `<div class="entry ${level ?? ''}"><time>${safe(time)}</time><b>${safe(tool)}</b>${safe(text)}</div>`).join('') || '<p>Rien pour l’instant.</p>'}</section>`
-}
-
-// --- Affichage ---
-const SCROLLERS = ['.pipeline', '.pipeline main', '.inspector', '.atelier', '.studio', '.report', '.console', '#dialog']
-/** Exécute `draw`, qui remplace du HTML, sans perdre le focus du clavier ni les défilements. */
-function preserving(draw) {
-  const focused = document.activeElement
-  const selector = focused.id
-    ? '#' + focused.id
-    : focused.name
-      ? `[name="${focused.name}"]`
-      : focused.dataset.a
-        ? `[data-a="${focused.dataset.a}"]`
-        : null
-  const rank = selector ? [...document.querySelectorAll(selector)].indexOf(focused) : -1
-  const offsets = SCROLLERS.map((s) => $(s)?.scrollTop)
-  const selection = [focused.selectionStart, focused.selectionEnd] // sans valeur dans un champ numérique
-  draw()
-  SCROLLERS.forEach((s, i) => {
-    if (offsets[i] && $(s)) $(s).scrollTop = offsets[i]
-  })
-  if (focused.isConnected) return
-  const same = selector ? document.querySelectorAll(selector) : []
-  const next = same[rank] ?? same[0] ?? (dialog.open ? $('[data-a=close]') : $('nav [aria-current]'))
-  next?.focus({ preventScroll: true })
-  if (next?.matches('.inline input')) next.selectionStart === null ? next.select() : next.setSelectionRange(...selection)
-}
-/** Une passe affichée ou comparée a pu disparaître des données. */
-function checkSelection() {
-  const { passes, run, asset } = data
-  if (asset?.slug !== shownSlug) {
-    // Un autre objet : rien de ce qui était choisi ou ouvert ne le concerne.
-    if (shownSlug && dialog.open) dialog.close()
-    shownPass = 0
-    reference = 'hero'
-    opened.clear()
-  }
-  if (!passes[shownPass - 1] || shownPass === latestPass) shownPass = run.pass ?? 0
-  latestPass = run.pass ?? 0
-  shownSlug = asset?.slug ?? null
-  if (+reference.slice(1) > passes.length) reference = 'hero'
-}
-function render() {
-  closeList()
-  lists.clear()
-  checkSelection()
-  document.title = (data.assets.some(({ status }) => status === 'waiting') ? 'À toi · ' : '') + 'Model Generator'
-  preserving(() => {
-    const wanted = location.hash.slice(1)
-    screen = wanted in SCREENS ? wanted : 'pipeline'
-    document.documentElement.className = screen
-    app.innerHTML = header() + (screen === 'pipeline' || data.asset ? { pipeline, graphe: graph, atelier }[screen]() : nothing()) + dock() + (consoleTab ? consolePanel() : '')
-  })
-  if (screen === 'graphe' && data.asset) graphEvents()
-  if (screen === 'pipeline' && draft) previewReferences()
-  const thumb = $('.film [aria-pressed=true]')
-  if (thumb) thumb.parentElement.scrollLeft = thumb.offsetLeft - thumb.parentElement.clientWidth / 2
-}
-const nothing = () => {
-  const text = !DEMO && offline ? 'Le serveur ne répond pas. Relance « uv run main.py ».' : !DEMO && !received ? 'Chargement…' : 'Aucun objet pour l’instant.'
-  return `<main><p class="empty">${text}</p></main>`
-}
 let toastTimer
 function notify(text) {
   clearTimeout(toastTimer)
@@ -448,6 +109,9 @@ function notify(text) {
 
 // --- Fenêtres ---
 function popup(title, body, cls = '') {
+  closeList()
+  document.body.append(optionsBox)
+  dialog.scope = target()
   closeViewer()
   dialog.className = cls
   preserving(() => {
@@ -462,7 +126,8 @@ function confirmation(title, text, action, label) {
   popup(title, `<p>${text}</p>${footer(cancel(), btn(action, '', label, 'primary'))}`)
 }
 function restartForm() {
-  const { run, passes, asset } = data
+  const asset = data.asset
+  const { run, passes } = asset
   const next = shownPass + 1,
     last = passes.length
   const later = next > last ? '' : next === last ? `La passe ${pad(last)}` : `Les passes ${pad(next)} à ${pad(last)}`
@@ -471,27 +136,10 @@ function restartForm() {
   const single = next === last && !model
   popup(
     `Repartir de la passe ${pad(shownPass)}`,
-    `<form data-kind="restart"><input type="hidden" name="pass" value="${shownPass}"><p>L’agent reprend le script de cette passe et sait où il en est dans la procédure.${data.busy || runStatus() === 'running' ? ' Le travail en cours sera arrêté, même sur un autre objet.' : ''}</p>
+    `<form data-kind="restart"><input type="hidden" name="pass" value="${shownPass}"><p>L’agent reprend le script de cette passe et sait où il en est dans la procédure.${runStatus() === 'running' ? ' Le travail en cours sera arrêté sur cet objet.' : ''}</p>
  ${removed ? `<p>${removed[0].toUpperCase() + removed.slice(1)} ${single ? 'va' : 'vont'} dans <code>${safe(asset.slug)}/archives/</code>, que l’agent ne voit pas. Tu pourras ${single ? 'la' : 'les'} récupérer.</p>` : ''}
  <label>Message pour l’agent (facultatif)<textarea name="message" rows="4" placeholder="Ex. Affine la lame, et garde les pieds comme ils sont."></textarea></label>
  ${footer(cancel(), submit('Relancer l’agent'))}</form>`,
-  )
-}
-function seriesForm() {
-  popup(
-    'Nouvelle série d’images',
-    `<form data-kind="series"><p>Les images déjà proposées restent disponibles.${data.run.hero ? ` Une autre série ${ARCHIVED}` : ''}</p><label>Sujet<input required pattern=".*\\S.*" name="subject" value="${safe(data.asset.name)}"></label>${footer(btn('gallery', '', 'Retour'), submit('Demander une série'))}</form>`,
-  )
-}
-const ARCHIVED = 'envoie le brut, les vues et la reconstruction dans <code>archives/</code>, puis les refait.'
-function heroGallery() {
-  pickedHero = data.run.hero ?? data.heroes[0]?.number
-  const choice = ({ number, name }) =>
-    `<button type="button" data-a="pick-${number}" ${pressed(number === pickedHero)}>${pic('p' + number)}<span>${pad(number)} · ${safe(name)}</span></button>`
-  popup(
-    'Choisir le héros',
-    `<p>${safe(data.run.imageModel)} · ${plural(data.heroes.length, 'proposition', 'propositions')}</p><div class="choices">${data.heroes.map(choice).join('')}</div>${data.run.hero ? `<p>Changer de héros ou de série ${ARCHIVED}</p>` : ''}${footer(btn('series', 'RefreshCw', 'Autre série', 'border'), btn('keep', 'Check', 'Valider le héros', 'primary'))}`,
-    'wide',
   )
 }
 function loginForm() {
@@ -507,38 +155,12 @@ function driveForm() {
   )
 }
 function frontForm() {
-  pickedFront = 'front'
+  const pickedFront = panels().front
   const choice = ([id], i) =>
     `<button type="button" data-a="face-${id}" ${pressed(id === pickedFront)}>${pic('clay_' + id)}<span>Rendu ${i + 1}</span></button>`
   popup(
     'Où est l’avant de l’objet ?',
     `<p>Clique sur le rendu qui montre l’objet de face.</p><div class="front"><figure>${pic('hero', 'Le héros')}<figcaption>Le héros</figcaption></figure><div class="choices">${FACES.slice(0, 4).map(choice).join('')}</div></div>${footer(cancel(), btn('front', 'Check', 'Confirmer l’avant', 'primary'))}`,
-    'wide',
-  )
-}
-/** Une vue sans essai doit être repeinte : il n'y a rien à garder. */
-function viewsForm() {
-  review = {}
-  for (const { id, attempts, kept } of data.views)
-    review[id] = { attempt: attempts[kept] ? kept : attempts.length - 1, redo: !attempts.length, clay: !attempts.length }
-  drawViews()
-}
-function drawViews() {
-  const threshold = data.settings.iou
-  const card = ({ id, attempts }) => {
-    const { attempt, redo, clay } = review[id]
-    const label = FACES.find(([face]) => face === id)[1]
-    const shown = attempts[attempt]
-    const low = shown?.score < threshold
-    const tries = attempts.length > 1 ? attempts.map((_, i) => btn(`attempt-${id}-${i}`, '', `Essai ${i + 1}`, '', '', pressed(i === attempt))) : []
-    return `<figure class="${redo ? 'redo' : ''}"><button type="button" class="compareView" data-a="clay-${id}" aria-label="${label} : comparer au rendu argile" ${pressed(clay)}>${pic(clay || !shown ? 'clay_' + id : shown.image, label)}<em>${clay || !shown ? 'Rendu argile' : 'Vue peinte'}</em></button>
- <figcaption><b>${label}</b><span class="${low ? 'low' : ''}">${shown ? `${low ? ic('TriangleAlert', 14) : ''} silhouette ${ratio(shown.score)}` : 'aucun essai'}</span></figcaption>
- <div class="row">${btn('redo-' + id, 'RefreshCw', 'Repeindre', 'border', '', pressed(redo) + (attempts.length ? '' : ' disabled'))}${tries.join('')}</div></figure>`
-  }
-  const count = Object.values(review).filter(({ redo }) => redo).length
-  popup(
-    'Ces vues te vont ?',
-    `<p>Clique sur une vue pour la comparer à son rendu argile. Une silhouette sous ${ratio(threshold)} signale une vue déformée, 1 est parfait.</p><div class="reviews">${data.views.map(card).join('')}</div>${footer(cancel(), btn('views', count ? 'RefreshCw' : 'Check', count ? `Repeindre ${plural(count, 'vue', 'vues')}` : `Garder les ${data.views.length} vues`, 'primary'))}`,
     'wide',
   )
 }
@@ -552,7 +174,8 @@ function faceGallery(filter) {
   popup('Vues de détail', `<div class="row">${tabs.join('')}</div><div class="choices faces">${shown.map(face).join('') || '<p>Aucune image pour l’instant.</p>'}</div>`, 'wide')
 }
 function fileList() {
-  const { asset, run, heroes, passes, critiques } = data
+  const asset = data.asset
+  const { run, heroes, passes, critiques } = asset
   const files = [
     heroes.length && ['gallery', 'Images', 'proposals/', plural(heroes.length, 'image', 'images')],
     run.hero && ['image-hero', 'Image', 'hero_cut.png', 'Héros'],
@@ -560,300 +183,181 @@ function fileList() {
     images(2).length && ['faces', 'Images', 'views/', plural(images(2).length, 'vue', 'vues')],
     passes.length && ['atelier', 'History', 'rebuild/passes/', plural(passes.length, 'passe', 'passes')],
     critiques.length && ['critique', 'FileText', 'rebuild/critique_*.md', plural(critiques.length, 'critique', 'critiques')],
-    data.report && ['report', 'FileText', 'rebuild/report.md', 'Rapport'],
+    data.asset.report && ['report', 'FileText', 'rebuild/report.md', 'Rapport'],
     run.model && ['viewer', 'Box', 'rebuild/model.glb', 'Vue 3D'],
   ].filter(Boolean)
   popup(
     'Fichiers',
-    `<p>assets/${safe(asset.slug)}/</p><div class="files">${files.map(([action, icon, path, note]) => btn(action, icon, `${path}<small>${note}</small>`)).join('') || '<p>Aucun fichier pour l’instant.</p>'}</div>${run.model ? btn('download', 'Download', 'Télécharger model.glb', 'primary') : ''}`,
+    `<p>objets/${safe(asset.slug)}/</p><div class="files">${files.map(([action, icon, path, note]) => btn(action, icon, `${path}<small>${note}</small>`)).join('') || '<p>Aucun fichier pour l’instant.</p>'}</div>${run.model ? btn('download', 'Download', 'Télécharger model.glb', 'primary') : ''}`,
   )
 }
 function historyList() {
   const pass = ({ score }, i) =>
     btn('pass-' + (i + 1), 'History', `Passe ${pad(i + 1)}<small>${percent(score)}</small>`)
-  popup(`Historique · ${safe(data.asset.name)}`, `<div class="files">${data.passes.map(pass).join('') || `<p>${NO_PASS}</p>`}</div>`)
+  popup(`Historique · ${safe(data.asset.name)}`, `<div class="files">${data.asset.passes.map(pass).join('') || `<p>${NO_PASS}</p>`}</div>`)
 }
 function critiqueList() {
   const critique = ({ number, pass, text }) =>
-    `<h3>Critique ${number}</h3><p class="plain">${safe(text)}</p>${data.passes[pass - 1] ? btn('pass-' + pass, 'Columns2', 'Examiner la passe ' + pad(pass), 'border') : ''}`
-  popup('Critiques indépendantes', `<div class="crit">${data.critiques.map(critique).join('') || '<p>Aucune critique pour l’instant.</p>'}</div>`)
+    `<h3>Critique ${number}</h3><p class="plain">${safe(text)}</p>${data.asset.passes[pass - 1] ? btn('pass-' + pass, 'Columns2', 'Examiner la passe ' + pad(pass), 'border') : ''}`
+  popup('Critiques indépendantes', `<div class="crit">${data.asset.critiques.map(critique).join('') || '<p>Aucune critique pour l’instant.</p>'}</div>`)
 }
 
-// --- Modèle 3D ---
-let viewer = null
-const scripts = {}
-function closeViewer() {
-  viewer?.dispose()
-  viewer = null
+Object.assign(STATUS,{
+ draft:{label:'Brouillon',icon:'FileText'},blocked:{label:'Prérequis manquant',icon:'Circle'},
+ ready:{label:'Prête',icon:'Play'},queued:{label:'En file',icon:'Clock3'},
+ stopping:{label:'Arrêt en cours',icon:'LoaderCircle'},
+})
+Object.assign(icons,{
+ More:'<path stroke-width="4" d="M5 12h.01M12 12h.01M19 12h.01"/>',
+ Search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+ Gear:'<circle cx="12" cy="12" r="3.3"/><path d="m9 4 1-2h4l1 2 2 1 2-.2 2 3.5-1.5 2v3.4l1.5 2-2 3.5-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3.5 1.5-2v-3.4L3 8.3l2-3.5 2 .2z"/>',
+ Copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H4Q3 3 3 4v11h2"/>',
+ Select:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3 3 7-7"/>',
+ Link:'<path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-3 3M7 10l-3 3a5 5 0 0 0 7 7l3-3"/>'
+})
+const findAsset=id=>data.assets.find(a=>a.slug===id)
+const project=(id=data.project)=>data.projects.find(p=>p.id===id)
+const library=()=>data.assets.filter(a=>a.project===data.project&&!a.trashed)
+const liveStep=(a=data.asset)=>a.steps.findIndex(s=>s.status!=='done')
+const runStatus=(a=data.asset)=>a.steps[liveStep(a)]?.status??'done'
+const interventions=()=>data.assets.filter(a=>!a.group&&!a.trashed&&['waiting','error'].includes(runStatus(a)))
+const has=id=>!!id&&!data.asset?.missing.includes(id)
+function pic(id,alt=''){
+ if(id==='hero'&&data.asset?.thumb)id=data.asset.thumb
+ return has(id)?`<img draggable="false" src="media/${safe(id)}.webp" alt="${safe(alt)}">`:`<span class="missing">${ic('Image')}Image absente</span>`
 }
-/** Un script lourd, chargé au premier besoin seulement. */
-function loadScript(src) {
-  scripts[src] ??= new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = src
-    script.onload = resolve
-    script.onerror = () => {
-      delete scripts[src] // un échec passager ne doit pas bloquer les essais suivants
-      reject(new Error('Fichier introuvable : ' + src))
+const target=(a=data.asset)=>({project:a?.project??data.project,asset:a?.slug,run:a?.run.id})
+const command=(name,body={},a=data.asset)=>send(name,{...target(a),...body})
+function confirmAction(name,body={}){
+ const scope=dialog.scope
+ dialog.close()
+ send(name,{...scope,...body})
+}
+function header(){
+ const count=interventions().length
+ const links=Object.entries(SCREENS).map(([name,icon])=>`<a href="#${name}" ${name===screen?'aria-current="page"':''}>${ic(icon,16)}${name[0].toUpperCase()+name.slice(1)}${name==='suivi'&&count?`<b aria-label="${count} interventions">${count}</b>`:''}</a>`)
+ return `<header><div class="brand">${mark}<span>Model Generator</span><small>V2</small></div>
+ <nav aria-label="Écrans">${links.join('')}</nav>
+ <div class="row tools">${screen==='pipeline'?btn('drawer','PanelLeft','','drawerButton','Bibliothèque'):''}
+ ${screen==='atelier'&&library().length?listButton('assetSelect','Objet',data.asset.slug,library().filter(a=>!a.group).map(a=>({value:a.slug,text:displayName(a),hint:STATUS[runStatus(a)].label})),selectObject):''}
+ ${btn('new','Plus','Nouvel objet','primary quick')}${btn('services','Gear','','','Réglages de la machine')}</div></header>`
+}
+function dock(){
+ const events=data.asset?.events??[]
+ const latest=events[0]
+ return `<footer>${btn('logs','Terminal','Console '+ic(consoleTab?'ChevronDown':'ChevronUp',14),'','',`aria-expanded="${!!consoleTab}"`)}
+ ${latest?`<span class="sep"></span>${btn('console','Activity',`<span>${safe(latest.text)}</span>`,'latest')}`:''}
+ <div class="grow"></div>${DEMO?demoMenu():''}</footer>`
+}
+// L’objet reste l’unité de navigation. Les choix inachevés survivent à un détour par un autre écran.
+const panelState=new Map()
+function panels(a=data.asset){
+ const step=liveStep(a)
+ let state=panelState.get(a.slug)
+ if(!state){
+  state={opened:new Set(),settings:new Set(),selected:new Set(),front:'front',review:{},scroll:0}
+  panelState.set(a.slug,state)
+ }
+ if(state.step!==step){
+  if(state.step!=null)state.opened.delete(state.step)
+  state.step=step
+  state.opened.add(step<0?3:step)
+ }
+ return state
+}
+function resetUI(){
+ dialog.close()
+ shownSlug=null
+ panelState.clear()
+ resetNavigation()
+ consoleTab=null
+}
+// Conserver aussi les défilements horizontaux et la valeur non validée d’un champ numérique.
+function preserving(draw){
+ const el=document.activeElement
+ const key=el.id?'#'+CSS.escape(el.id):el.name?`[name="${CSS.escape(el.name)}"]`:el.dataset.a?`[data-a="${CSS.escape(el.dataset.a)}"]`:null
+ const rank=key?[...$$(key)].indexOf(el):-1
+ const offsets=[...$$('main,aside,.tree,.atelier,.studio,.report,.film,.console,.console>.row,dialog,textarea')].map(e=>[e.scrollLeft,e.scrollTop])
+ const selection=[el.selectionStart,el.selectionEnd,el.selectionDirection]
+ draw()
+ if(!el.isConnected){
+  const next=(key&&$$(key)[rank])??(dialog.open?$('[data-a=close]'):$('nav [aria-current]'))
+  if(next){
+    if(el.matches('input:not([type=file]),textarea')&&next.name===el.name&&next.tagName===el.tagName){
+      next.value=el.value
+      if(selection[0]!=null)next.setSelectionRange(...selection)
     }
-    document.head.append(script)
-  })
-  return scripts[src]
-}
-async function showModel() {
-  popup(
-    `${safe(data.asset.name)} · Modèle livré`,
-    `<div class="model"><p>Chargement du modèle…</p></div><div class="row vfoot">${btn('wire', 'Hexagon', 'Fil de fer', 'border', '', pressed(false))}${btn('center', 'Scan', 'Recentrer', 'border')}<div class="grow"></div>${btn('download', 'Download', 'GLB', 'primary')}</div><p>Glisser pour tourner · Molette pour zoomer · Clic droit pour déplacer</p>`,
-    'wide',
-  )
-  const target = $('.model')
-  try {
-    const [model] = await Promise.all([modelBytes(), loadScript('vendor/viewer.js')])
-    if (!target.isConnected) return
-    const created = await window.displayModel(target, model)
-    if (target.isConnected) viewer = created
-    else created.dispose()
-  } catch (error) {
-    console.error(error)
-    if (target.isConnected) target.innerHTML = pic('r' + data.run.pass) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
+    next.focus({preventScroll:true})
   }
+ }
+ $$('main,aside,.tree,.atelier,.studio,.report,.film,.console,.console>.row,dialog,textarea').forEach((e,i)=>{if(offsets[i])e.scrollTo(...offsets[i])})
 }
-async function downloadModel() {
-  let model
-  try {
-    model = await modelBytes()
-  } catch (error) {
-    console.error(error)
-    notify('Impossible de charger le fichier GLB.')
-    return
-  }
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([model], { type: 'model/gltf-binary' }))
-  link.download = data.asset.slug + '.glb'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+function render(){
+ if(trigger)return
+ const wanted=location.hash.slice(1)
+ if(wanted==='graphe')history.replaceState(null,'','#suivi')
+ screen=wanted==='graphe'?'suivi':Object.hasOwn(SCREENS,wanted)?wanted:'pipeline'
+ document.documentElement.className=screen
+ const a=data.asset
+ const changed=shownSlug!==a?.slug
+ if(changed){
+  if(shownSlug&&panelState.has(shownSlug))panelState.get(shownSlug).scroll=$('main')?.scrollTop??0
+  shownPass=0
+  reference='hero'
+  shownSlug=a?.slug
+ }
+ if(a){
+   if(!a.passes[shownPass-1]||shownPass===latestPass)shownPass=a.run.pass
+   latestPass=a.run.pass
+   if(+reference.slice(1)>a.passes.length)reference='hero'
+ }
+ document.title=(interventions().length?'À toi · ':'')+'Model Generator'
+ preserving(()=>{
+  app.innerHTML=header()+({pipeline,suivi,atelier:()=>a&&!a.group?atelier():welcome()}[screen]())+dock()+(consoleTab?consolePanel():'')
+ })
+ if(changed&&screen==='pipeline'&&a)$('main').scrollTop=panels().scroll
+ syncDrawer()
 }
+const ACTIONS={
+ close:()=>dialog.close(),
+ logs(){consoleTab=consoleTab?null:'Activité';render()},
+ console(){consoleTab='Activité';render()},
+ log(tab){consoleTab=tab;render()},
+ list:openList,
+ files:fileList,history:historyList,critique:critiqueList,
+ report:()=>popup('Rapport de l’agent',`<p class="plain">${safe(data.asset.report)}</p>`),
+ image:(id)=>popup('Aperçu',`<div class="preview">${pic(id,'Aperçu')}</div>`,'wide'),
+ faces:()=>faceGallery('flow'),filter:faceGallery,
+ ...navigationActions,...pipelineActions,...generationActions,...controlActions,...atelierActions,
+}
+const SUBMIT={
+ ...navigationForms,...generationForms,
+ restart(form){confirmAction('restart',{pass:Number(form.get('pass')),message:form.get('message').trim()})}
+}
+function handleUI({action,argument,button}){
+ ACTIONS[action](argument,button)
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-a]')
+ if(button){
+   const [,action,argument]=button.dataset.a.match(/^(\w+)-?(.*)$/)
+   send('ui',{action,argument,button})
+ }
+})
+dialog.addEventListener('submit',e=>{
+ e.preventDefault()
+ SUBMIT[e.target.dataset.kind](new FormData(e.target),e.target)
+})
+dialog.addEventListener('close',()=>{
+ if(dialog.open)return
+ closeViewer()
+ closeList()
+ document.body.append(optionsBox)
+ dialog.innerHTML=''
+ revision=null
+ dialog.className=''
+})
 
-// --- Actions ---
-function openPass(number) {
-  shownPass = number
-  dialog.close()
-  if (screen === 'atelier') render()
-  else location.hash = 'atelier'
-}
-/** Enfonce un bouton et relâche ses voisins. */
-function press(button) {
-  for (const other of button.parentElement.children) other.setAttribute('aria-pressed', other === button)
-}
-function setSplit(value) {
-  split = value
-  $('#scrub').value = split
-  $('.compare').style.setProperty('--at', split + '%')
-}
-/** Un bouton data-a="nom-argument" appelle ACTIONS.nom(argument, bouton). */
-const ACTIONS = {
-  close: () => dialog.close(),
-  // Lancement
-  stop: () =>
-    confirmation(
-      'Arrêter le travail ?',
-      'L’étape en cours s’interrompt et le GPU Colab est rendu. Les passes enregistrées restent, et « Reprendre » relancera l’étape.',
-      'halt',
-      'Arrêter',
-    ),
-  halt() {
-    dialog.close()
-    send('stop')
-  },
-  async resume() {
-    dialog.close()
-    if (pending && await saving) return
-    send('resume')
-  },
-  answer() {
-    const { status, question, name, message } = data.steps[liveStep()]
-    if (status === 'waiting') QUESTIONS[question].open()
-    else confirmation(`${safe(name)} : l’étape a échoué`, safe(message), 'resume', 'Réessayer')
-  },
-  reply(name) {
-    dialog.close()
-    send(name)
-  },
-  face(id, button) {
-    pickedFront = id
-    press(button)
-  },
-  front() {
-    dialog.close()
-    send('front', { view: pickedFront })
-  },
-  clay(id) {
-    review[id].clay = !review[id].clay
-    drawViews()
-  },
-  redo(id) {
-    review[id].redo = !review[id].redo
-    drawViews()
-  },
-  attempt(argument) {
-    const [id, attempt] = argument.split('-')
-    Object.assign(review[id], { attempt: +attempt, clay: false })
-    drawViews()
-  },
-  views() {
-    const choices = Object.entries(review)
-    dialog.close()
-    send('views', {
-      keep: Object.fromEntries(choices.map(([id, { attempt }]) => [id, attempt])),
-      redo: choices.filter(([, { redo }]) => redo).map(([id]) => id),
-    })
-  },
-  rerun(i) {
-    const affected = data.steps.slice(i).filter(({ status }) => status !== 'todo')
-    const names = affected.map((step) => safe(step.name)).join(' · ')
-    const message = data.busy ? 'Le travail en cours sera arrêté pour tous les objets. ' : ''
-    const confirm = btn('again-' + i + (data.busy ? '-stop' : ''), 'RotateCcw', data.busy ? 'Arrêter et relancer' : 'Relancer', 'primary')
-    popup(
-      `Relancer depuis « ${safe(data.steps[i].name)} » ?`,
-      `<p>${message}Les résultats de <b>${safe(data.asset.name)}</b> pour ces étapes seront archivés dans <code>archives/</code> avant de les refaire avec les réglages actuels.</p>
-       <div class="affected">${names}</div>${footer(cancel(), confirm)}`,
-    )
-  },
-  async again(argument) {
-    const [i, stop] = argument.split('-')
-    const asset = data.asset.slug
-    dialog.close()
-    if (pending && await saving) return
-    if (stop && data.busy && await send('stop', { asset })) return
-    await send('rerun', { asset, step: +i })
-  },
-  restart: restartForm,
-  // Réglages
-  settings: () => inspect(),
-  inspect,
-  list: openList,
-  adjust,
-  choose(argument) {
-    const [key, index] = argument.split('-')
-    const value = FIELDS[key].options[index]
-    if (key === 'agent') chooseAgent({ agent: value })
-    else saveSettings({ [key]: value })
-  },
-  services() {
-    servicesOpen = !servicesOpen
-    render()
-    $('.advanced')?.scrollIntoView({ block: 'nearest' })
-  },
-  new() {
-    if (launching) return
-    if (data.busy) return notify('Un travail est en cours. Arrête-le avant de créer un autre lot.')
-    if (draft && screen !== 'pipeline') location.hash = 'pipeline'
-    else newForm()
-  },
-  addObject: () => addObject(),
-  removeObject(_, button) {
-    const row = button.closest('.object')
-    const next = row.nextElementSibling ?? row.previousElementSibling
-    row.remove()
-    numberObjects()
-    next.querySelector('input').focus()
-  },
-  edit: newForm,
-  discard() {
-    draft = null
-    render()
-  },
-  launch,
-  // Navigation
-  expand(i) {
-    if (!opened.delete(+i)) opened.add(+i)
-    render()
-  },
-  logs() {
-    consoleTab = consoleTab ? null : 'Activité'
-    render()
-  },
-  console() {
-    consoleTab = 'Activité'
-    render()
-  },
-  log(tab) {
-    consoleTab = tab
-    render()
-  },
-  atelier() {
-    dialog.close()
-    location.hash = 'atelier'
-  },
-  // Résultats
-  files: fileList,
-  history: historyList,
-  critique: critiqueList,
-  report: () => popup('Rapport de l’agent', `<p class="plain">${safe(data.report)}</p>`),
-  image: (id) => popup('Aperçu', `<div class="preview">${pic(id, 'Aperçu du fichier sélectionné')}</div>`, 'wide'),
-  faces: () => (data.steps[liveStep()]?.question === 'views' ? viewsForm() : faceGallery('flow')),
-  filter: faceGallery,
-  gallery: heroGallery,
-  pick(i, button) {
-    pickedHero = +i
-    press(button)
-  },
-  keep() {
-    dialog.close()
-    if (pickedHero === data.run.hero) return
-    send('hero', { number: pickedHero })
-  },
-  series: seriesForm,
-  // Atelier
-  pass: (i) => openPass(+i),
-  prev: () => openPass(shownPass > 1 ? shownPass - 1 : data.passes.length),
-  next: () => openPass(shownPass < data.passes.length ? shownPass + 1 : 1),
-  split: (value) => setSplit(+value),
-  // Modèle 3D
-  viewer: () => (data.run.model ? showModel() : ACTIONS.image('r' + data.run.pass)),
-  download: downloadModel,
-  wire(_, button) {
-    if (viewer) button.setAttribute('aria-pressed', viewer.wire())
-  },
-  center: () => viewer?.reset(),
-  // Graphe
-  plus: () => setZoom(zoom + 0.1),
-  minus: () => setZoom(zoom - 0.1),
-  fit: fitGraph,
-  reset: resetNodes,
-}
-/** L'envoi des formulaires, par data-kind. */
-const SUBMIT = {
-  new: prepare,
-  series(form) {
-    dialog.close()
-    send('series', { subject: form.get('subject').trim() })
-  },
-  restart(form) {
-    dialog.close()
-    send('restart', { pass: Number(form.get('pass')), message: form.get('message').trim() })
-  },
-}
-
-document.addEventListener('click', (e) => {
-  const button = e.target.closest('[data-a]')
-  if (button) {
-    const [, name, argument] = button.dataset.a.match(/^(\w+)-?(.*)$/)
-    ACTIONS[name](argument, button)
-  } else e.target.closest('.stage:not(.live) .head')?.querySelector('[data-a^=expand]')?.click()
-})
-document.addEventListener('input', ({ target }) => {
-  if (target.id === 'scrub') setSplit(target.value)
-})
-dialog.addEventListener('submit', (e) => {
-  e.preventDefault()
-  SUBMIT[e.target.dataset.kind](new FormData(e.target), e.target)
-})
-dialog.addEventListener('close', () => {
-  if (dialog.open) return // déjà rouverte avec un autre contenu : cet événement arrive en retard
-  closeViewer()
-  dialog.innerHTML = ''
-})
 // Un clic sur le fond ferme la fenêtre, sauf s'il termine une sélection de texte commencée dedans.
 let pressedOutside = false
 const isOutside = ({ target, clientX, clientY }) => {
@@ -864,9 +368,12 @@ dialog.addEventListener('pointerdown', (e) => (pressedOutside = isOutside(e)))
 dialog.addEventListener('click', (e) => {
   if (pressedOutside && isOutside(e)) dialog.close()
 })
-window.addEventListener('hashchange', () => {
-  dialog.close()
-  consoleTab = null
-  render()
+window.addEventListener('hashchange',()=>{
+ dialog.close()
+ closeList()
+ consoleTab=null
+ drawer=false
+ render()
 })
-render()
+if(DEMO)goTo('multi')
+else app.innerHTML='<main class="welcome"><p>Cette interface attend le nouveau serveur. Ouvre demo.html pour essayer la maquette.</p></main>'
