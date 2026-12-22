@@ -93,7 +93,7 @@ function localRefs(files){
 function descriptionForm(a){
  const direct=a.settings.mode==='direct'
  const modes=['Idées avec Gemini','Prompt direct'].map((m,i)=>btn('mode-'+i,'',m,'','',pressed(!!i===direct))).join('')
- return `<div class="row mode"><div class="segments">${modes}</div>
+ return `<div class="row mode">${modes&&`<div class="segments">${modes}</div>`}
  <small id="saveStatus" role="status"></small></div>
  <label class="prompt">${direct?'Texte envoyé à Flow':'Description'}<textarea rows="3" name="description" placeholder="Ex. Un coffre en chêne avec des ferrures dorées…">${safe(a.description)}</textarea></label>
  <p id="promptHint" ${a.description.trim()?'hidden':''}>Ajoute une description pour démarrer.</p>
@@ -111,24 +111,28 @@ document.addEventListener('change',({target})=>{
 document.addEventListener('drop',e=>{
  if(e.target.closest?.('.refEditor,.prompt'))saveRefs([...data.asset.references,...localRefs(e.dataTransfer.files)])
 })
-document.addEventListener('input',({target})=>{
+document.addEventListener('input',async({target})=>{
  if(target.name!=='description'||dialog.open)return
- const prev=runStatus()
- command('edit',{changes:{description:target.value}})
+ const prev=runStatus(),text=target.value,slug=data.asset.slug
+ const saved=command('edit',{changes:{description:text}})
  if(prev!==runStatus())render()
- $('#promptHint').hidden=!!target.value.trim()
- $('#saveStatus').textContent='Enregistré'
+ $('#promptHint').hidden=!!text.trim()
+ $('#saveStatus').textContent=saved?'Enregistrement…':'Enregistré'
+ const refused=await saved
+ if($('#saveStatus')&&data.asset.slug===slug&&$('[name=description]').value===text)$('#saveStatus').textContent=refused?'Non enregistré':'Enregistré'
 })
 function heroRibbon(){
  return `<div class="ribbon">${data.asset.heroes.slice(-8).map(h=>btn('image-'+h.image,'',pic(h.image),'',h.name,has(h.image)?'':'disabled')).join('')}</div>`
 }
 function seriesForm(){
  const a=data.asset
- popup('Nouvelle série',`<form data-kind="series"><p>Les séries précédentes et ton héros restent disponibles.</p>
+ const full=!LATER.has('seriesInputs')
+ popup('Nouvelle série',`<form data-kind="series"><p>${full?'Les séries précédentes et ton héros restent disponibles.':'Les propositions précédentes restent disponibles.'}</p>
  <label>Description<textarea name="description" required rows="3">${safe(a.description)}</textarea></label>
- <label>Propositions<input type="number" min="1" max="8" value="${+a.settings.count}" name="count" required></label>
+ ${full?`<label>Propositions<input type="number" min="1" max="8" value="${+a.settings.count}" name="count" required></label>
  <label class="upload">${ic('ImagePlus')} Ajouter des références<input type="file" name="images" multiple accept="image/png,image/jpeg,image/webp"></label>
- ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}
+ ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}`:''}
+ ${!full&&a.run.hero?consequences(0,false,false):''}
  ${footer(btn('gallery','','Retour'),submit('Demander une série'))}</form>`)
 }
 function heroGallery(){
@@ -136,11 +140,18 @@ function heroGallery(){
  const choice=h=>`<div class="proposal">
  ${btn('zoomHero-'+h.number,'',pic(h.image),'','Agrandir · '+h.name,has(h.image)?'':'disabled')}
  ${btn('pick-'+h.number,'',`<i class="tick">${chosen.has(h.number)?ic('Check',14):''}</i>${safe(h.name)}`,'pick','',pressed(chosen.has(h.number))+(has(h.image)?'':' disabled'))}</div>`
- const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':`${s.count} propositions · ${safe(s.model)}`}</summary><p>${safe(s.description)} · ${s.references.length} réf.</p></details>
+ const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':`${s.count} propositions · ${safe(s.model)}`}</summary><p>${safe(s.description??'Description non conservée')}${s.references.length?` · ${s.references.length} réf.`:''}</p></details>
  <div class="choices">${a.heroes.filter(h=>h.series===s.id).map(choice).join('')}</div>`).join('')
- const multiple=chosen.size>1||a.group||a.run.hero
- popup('Choisir le héros',`<p>Agrandis une image ou coche tes préférées.</p>${body}
- ${footer(btn('series','Plus','Nouvelle série','border'),btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
+ const multiple=variants()&&(chosen.size>1||a.group||a.run.hero)
+ popup('Choisir le héros',`<p>Agrandis une image ou coche ${variants()?'tes préférées':'ta préférée'}.</p>${body}
+ ${byHand()?'':footer(btn('series','Plus','Nouvelle série','border'),btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
+}
+/** Un héros déposé à la main, sans demande : le serveur ne saurait pas le refaire. */
+const byHand=()=>!DEMO&&!!imported(0)
+const variants=()=>!LATER.has('variants')
+function replaceForm(){
+ popup('Remplacer le héros ?',`<p>Les propositions restent. L’objet repart du détourage avec la nouvelle image.</p>
+ ${consequences(0,false,false)}${footer(btn('gallery','','Retour'),btn('replace','Check','Remplacer','primary'))}`)
 }
 function variantsForm(){
  const a=data.asset,chosen=panels().selected
@@ -217,7 +228,7 @@ function conforms(attempt,threshold){
 }
 function viewsForm(){
  const a=data.asset,review=panels().review,threshold=a.settings.iou
- for(const {id,attempts,kept} of a.views)review[id]??={attempt:attempts[kept]?kept:attempts.length-1,redo:false,clay:false}
+ for(const {id,attempts,kept} of a.views)if(!review[id]||review[id].attempt<0&&attempts.length)review[id]={attempt:attempts[kept]?kept:attempts.length-1,redo:false,clay:false}
  const valid=v=>conforms(v.attempts[review[v.id].attempt],threshold)
  const card=v=>{
   const {id,attempts}=v,{attempt,redo,clay}=review[id]
@@ -262,13 +273,21 @@ const generationActions={
   const h=data.asset.heroes.find(h=>h.number===+i)
   popup(safe(h.name),`<div class="preview">${pic(h.image)}</div>${footer(btn('gallery','ArrowLeft','Galerie','border'),btn('pick-'+i,'Check',panels().selected.has(+i)?'Désélectionner':'Sélectionner','primary'))}`,'wide')
  },
- pick(i){if(!panels().selected.delete(+i))panels().selected.add(+i);heroGallery()},
+ pick(i){
+  const {selected}=panels(),added=!selected.delete(+i)
+  if(!variants())selected.clear()
+  if(added)selected.add(+i)
+  heroGallery()
+ },
  keep(){
-  const {selected}=panels()
-  if(selected.size!==1||data.asset.group||data.asset.run.hero)return variantsForm()
-  const [number]=selected
-  selected.clear();offerNext=true
-  confirmAction('hero',{number})
+  if(!variants())return data.asset.run.hero?replaceForm():generationActions.replace()
+  if(panels().selected.size!==1||data.asset.group||data.asset.run.hero)return variantsForm()
+  generationActions.replace()
+ },
+ async replace(){
+  const {selected}=panels(),[number]=selected
+  offerNext=true
+  if(!await confirmAction('hero',{number}))selected.clear()
  },
  reply(name){offerNext=true;confirmAction(name)},
  face(id,button){panels().front=id;press(button)},
@@ -280,22 +299,23 @@ const generationActions={
   Object.assign(panels().review[id],{attempt:+index,clay:false})
   viewsForm()
  },
- views(){
-  const choices=Object.entries(panels().review)
-  panels().review={}
+ async views(){
+  const state=panels(),choices=Object.entries(state.review)
   offerNext=true
-  confirmAction('views',{keep:Object.fromEntries(choices.map(([id,r])=>[id,r.attempt])),redo:choices.filter(([,r])=>r.redo).map(([id])=>id)})
+  if(!await confirmAction('views',{keep:Object.fromEntries(choices.map(([id,r])=>[id,r.attempt])),redo:choices.filter(([,r])=>r.redo).map(([id])=>id)}))state.review={}
  }
 }
 const generationForms={
- new(){
+ async new(){
   const objects=[...$$('.object')].map(row=>({name:row.querySelector('input').value.trim(),references:localRefs(row.references)}))
+  if(await confirmAction('create',{objects}))return
   resetNavigation()
-  confirmAction('create',{objects})
   location.hash='pipeline'
+  render()
   requestAnimationFrame(()=>$('[name=description]')?.focus())
  },
- series(form){
+ async series(form){
+  if(LATER.has('seriesInputs'))return confirmAction('series',{description:form.get('description').trim()})
   const references=[...(form.has('inherit')?data.asset.references:[]),...localRefs(form.getAll('images'))]
   command('series',{description:form.get('description').trim(),count:+form.get('count'),mode:data.asset.settings.mode,references})
   heroGallery()

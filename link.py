@@ -18,6 +18,11 @@ def step(name: str, assets: list[Path]) -> None:
     _send("step", name=name, assets=[asset.name for asset in assets])
 
 
+def pause(asset: Path) -> None:
+    """L'objet quitte ce lancement : l'étape suivante attend l'utilisateur."""
+    _send("pause", asset=asset.name)
+
+
 def task(number: int) -> None:
     """La tâche en cours du brut 3D : la seule étape dont l'avancement ne se lit pas dans les fichiers."""
     _send("task", number=number)

@@ -1,6 +1,7 @@
 'use strict'
 // La simulation, sans serveur, pour essayer la page et la tester : `send` reçoit ses réponses et modifie `data`.
 const DEMO = true
+const LATER = new Set() // la démo montre tout ; voir live.js
 const inHours = (hours) => Date.now() / 1000 + hours * 3600
 data.limits = {
   ChatGPT: { windows: [{ name: '5 h', used: 71, reset: inHours(3) }, { name: 'Semaine', used: 59, reset: inHours(120) }] },
@@ -193,16 +194,22 @@ const replies={
   data.project=project
   data.asset=a??library()[0]??null
  },
- // project : name pour un projet vide, ou path et output pour le projet ouvert.
- project(a,{name,path,output}){
+ // project : name pour un projet vide, ou output pour le projet ouvert. path y est rappelé, sans pouvoir changer.
+ project(a,{name,output}){
   if(name){
     data.projects.push({name,id:'p'+(++serial),folders:[],path:'~/Projets/'+name,output:''})
     replies.select(null,{project:data.projects.at(-1).id})
-  }else Object.assign(project(),{path,output})
+  }else Object.assign(project(),{output})
  },
  // open : path d’un projet existant, même déplacé. Le serveur répond { copy: autre dossier } si c’est la copie d’un projet
  // toujours en place : renvoyer alors copy = attach (il remplace l’autre) ou clone (projet à part, nouveaux identifiants).
- open(a,{path}){replies.project(null,{name:path.split('/').filter(Boolean).at(-1)});project().path=path},
+ open(a,{path,copy}){
+  const folder=p=>p.split('/').filter(Boolean).at(-1),twin=data.projects.find(p=>p.path!==path&&folder(p.path)===folder(path))
+  if(twin&&!copy)return copyForm(path,twin.path)
+  if(copy==='attach')replies.select(null,{project:twin.id})
+  else replies.project(null,{name:folder(path)})
+  project().path=path
+ },
  // create : objects = [{name, references}], ordre de saisie conservé.
  create(a,{objects}){
    const created=objects.map(o=>sample(o.name,'draft',null,{project:data.project,references:o.references}))
@@ -354,12 +361,12 @@ function send(name,content={}){
  // Un champ en cours de saisie garde son nœud jusqu’au prochain dessin.
  if(!['edit','settings','machine'].includes(name))render()
 }
-function demoMenu(){
+function corner(){
  // media/ ne contient que les rendus du Robot guerrier (p2) : les autres objets les empruntent.
  const a=data.asset,borrowed=a&&!a.group&&a.thumb!=='p2'&&a.steps[1].status==='done'
  return `<div class="online row"><i></i>Démo ${borrowed?'<span class="borrowed">· Rendus empruntés au Robot guerrier</span> ':''}${listButton('moment','Scénario',moment,Object.entries(MOMENTS).map(([value,text])=>({value,text})),name=>send('scenario',{name}))}</div>`
 }
-async function modelBytes(){
+async function modelBytes(){ // le même modèle pour tous les objets
  await loadScript('media/robot.js')
  return Uint8Array.from(atob(window.robotGLB),c=>c.charCodeAt(0)).buffer
 }

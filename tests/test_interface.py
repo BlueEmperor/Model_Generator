@@ -168,7 +168,6 @@ class Interface(unittest.TestCase):
         page.click("#effort")
         self.assertEqual(page.locator("#options button").all_inner_texts(), ["low", "medium", "high", "xhigh"])
         page.keyboard.press("Escape")
-        page.click(".limits summary")
         self.assertIn("indisponibles", page.inner_text(".quotas"))
         catalog = {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()}
         self.assertEqual(page.evaluate("data.agents"), json.loads(json.dumps(catalog)))  # la démo suit config.py
@@ -222,6 +221,22 @@ class Interface(unittest.TestCase):
         self.assertEqual(page.evaluate("new Set(data.assets.map(displayName)).size"), 3)
         self.assertEqual(page.evaluate("data.asset.references.map(r => r.name)"), ["p2.webp"])
         self.assertEqual(page.evaluate("data.assets.map(a => runStatus(a))"), ["draft"] * 3)  # rien n'est lancé
+        self.assertEqual(self.errors, [])
+
+    def test_copie(self):
+        """Ouvrir la copie d'un projet toujours en place : la page demande s'il devient un projet à part ou remplace l'autre."""
+        page = self.page
+        for choice, count in (("clone", 3), ("attach", 2)):
+            self.open("multi")
+            page.click("[data-a=projects]")
+            page.click("dialog [data-a=openFolder]")
+            page.fill("dialog [name=path]", "~/Copie/Forge")
+            page.click("dialog .primary")
+            self.assertIn("~/Projets/Forge", page.inner_text("dialog"))
+            page.check(f"dialog [value={choice}]")
+            page.click("dialog .primary")
+            self.assertFalse(page.evaluate("dialog.open"))
+            self.assertEqual(page.evaluate("[data.projects.length, project().path]"), [count, "~/Copie/Forge"])
         self.assertEqual(self.errors, [])
 
     def test_questions(self):

@@ -14,8 +14,8 @@ import link
 from state import archive_slot, card, hero_ready, save_json, setting
 from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
 
-# Dans l'ordre. Chaque étape traite tous les objets d'un coup et saute ceux où elle est déjà faite.
-STEPS = [ideas, heroes, pick, cutout, trellis, clay, views, pick_views, grid, rebuild]
+# Dans l'ordre, par étape de la page. Chacune traite tous les objets d'un coup et saute ceux où elle est déjà faite.
+STEPS = [[ideas, heroes, pick, cutout], [trellis], [clay, views, pick_views, grid], [rebuild]]
 # Ce que produit chacune des quatre étapes de la page.
 PRODUCTS = [["ideas.json", "proposals", "hero.png", "hero_cut.png", "request.json"], ["drive.json", "trellis"], ["views"], ["rebuild.tmp", "rebuild"]]
 
@@ -55,11 +55,25 @@ def reset(asset: Path, first: int, also: tuple[str, ...] = ()) -> None:
         save_json(card(asset).get("used", {}), archive / "reglages.json")  # avec quoi ces résultats ont été faits
 
 
+def current(asset: Path) -> int | None:
+    """L'étape de la page à faire maintenant ; None si l'objet est terminé."""
+    return next((n for n, steps in enumerate(STEPS) if not all(step.done(asset) for step in steps)), None)
+
+
 def run(assets: list[Path]) -> None:
-    for step in STEPS:
-        if todo := [a for a in assets if not step.done(a)]:
-            link.step(step.__name__.removeprefix("steps."), todo)
-            step.run(todo)
+    """Jusqu'au bout, ou jusqu'à la prochaine étape de la page dont Auto est coupé."""
+    asked = {asset: current(asset) for asset in assets}  # celle-ci, l'utilisateur vient de la demander
+    for number, steps in enumerate(STEPS):
+        here = []  # sans les objets en échec, restés à une étape d'avant
+        for asset in [a for a in assets if current(a) == number]:
+            if number == asked[asset] or card(asset)["auto"][number]:  # relu maintenant : il a pu changer pendant l'étape d'avant
+                here.append(asset)
+            else:
+                link.pause(asset)
+        for step in steps:
+            if todo := [a for a in here if not step.done(a)]:
+                link.step(step.__name__.removeprefix("steps."), todo)
+                step.run(todo)
 
 
 def _stop_with_server() -> None:

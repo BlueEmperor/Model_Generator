@@ -92,7 +92,7 @@ const ic = (name, size = 17, cls = '') =>
   `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`
 /** `action` : une clé de ACTIONS, suivie si besoin de « -argument ». `label` est du HTML. */
 const btn = (action, icon, label = '', cls = '', title = '', attributes = '') =>
-  `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${safe(action)}" ${title ? `title="${safe(title)}" aria-label="${safe(title)}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
+  LATER.has(action.split('-')[0]) ? '' : `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${safe(action)}" ${title ? `title="${safe(title)}" aria-label="${safe(title)}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
 const pressed = (on) => `aria-pressed="${on}"`
 const mark = `<svg width="33" height="36" viewBox="0 0 36 38" fill="currentColor"><path d="M1 10 18 0l17 10-7 4L18 8l-10 6z"/><path d="M1 13l7 4v7l8.5 5V37L1 28zM35 13l-7 4v7l-8.5 5V37L35 28z"/><path d="m18 11 7.5 4.5-7.5 4.3-7.5-4.3zM10.5 18l6 3.5v5l-6-3.5zM25.5 18l-6 3.5v5l6-3.5z"/></svg>`
 const statusIcon = (status) => ic(STATUS[status].icon, 17, status === 'running' ? 'spin' : '')
@@ -221,7 +221,7 @@ const library=()=>data.assets.filter(a=>a.project===data.project&&!a.trashed)
 const liveStep=(a=data.asset)=>a.steps.findIndex(s=>s.status!=='done')
 const runStatus=(a=data.asset)=>a.steps[liveStep(a)]?.status??'done'
 const interventions=()=>data.assets.filter(a=>!a.group&&!a.trashed&&['waiting','error'].includes(runStatus(a)))
-const has=(id,a=data.asset)=>!!id&&!a?.missing.includes(id)
+const has=(id,a=data.asset)=>!!id&&!a?.missing.includes(id)&&(DEMO||(id==='hero'?a.thumb:id) in a.media)
 const imageURL=(id,a=data.asset)=>a?.media[id]??`media/${id}.webp`
 function pic(id,alt='',a=data.asset){
  if(id==='hero'&&a?.thumb)id=a.thumb
@@ -229,10 +229,14 @@ function pic(id,alt='',a=data.asset){
 }
 const target=(a=data.asset)=>({project:a?.project??data.project,asset:a?.slug,run:a?.run.id})
 const command=(name,body={},a=data.asset)=>send(name,{...target(a),...body})
-function confirmAction(name,body={}){
- const scope=dialog.scope
- dialog.close()
- send(name,{...scope,...body})
+/** La fenêtre reste ouverte si la demande est refusée. Rend la raison du refus. */
+async function confirmAction(name,body={}){
+ const content=$('.dbody'),button=content.querySelector('.dfoot .primary')
+ if(button)button.disabled=true // un second clic ferait deux demandes
+ const refused=await send(name,{...dialog.scope,...body})
+ if(refused){if(button)button.disabled=false}
+ else if(content.isConnected)dialog.close()
+ return refused
 }
 function header(){
  const count=interventions().length
@@ -241,14 +245,14 @@ function header(){
  <nav aria-label="Écrans">${links.join('')}</nav>
  <div class="row tools">${screen==='pipeline'?btn('drawer','PanelLeft','','drawerButton','Bibliothèque'):''}
  ${screen==='atelier'&&library().length?listButton('assetSelect','Objet',data.asset.slug,library().filter(a=>!a.group).map(a=>({value:a.slug,text:displayName(a),hint:STATUS[runStatus(a)].label})),selectObject):''}
- ${btn('new','Plus','Nouvel objet','primary quick')}${btn('services','Gear','','','Réglages de la machine')}</div></header>`
+ ${project()?btn('new','Plus','Nouvel objet','primary quick'):''}${btn('services','Gear','','','Réglages de la machine')}</div></header>`
 }
 function dock(){
  const events=data.asset?.events??[]
  const latest=events[0]
  return `<footer>${btn('logs','Terminal','Console '+ic(consoleTab?'ChevronDown':'ChevronUp',14),'','',`aria-expanded="${!!consoleTab}"`)}
  ${latest?`<span class="sep"></span>${btn('console','Activity',`<span>${safe(latest.text)}</span>`,'latest')}`:''}
- <div class="grow"></div>${DEMO?demoMenu():''}</footer>`
+ <div class="grow"></div>${corner()}</footer>`
 }
 // L’objet reste l’unité de navigation. Les choix inachevés survivent à un détour par un autre écran.
 const panelState=new Map()
@@ -259,6 +263,7 @@ function panels(a=data.asset){
   state={opened:new Set(),settings:new Set(),selected:new Set(),front:'front',review:{},scroll:0}
   panelState.set(a.slug,state)
  }
+ if(state.version!==a.version)Object.assign(state,{version:a.version,selected:new Set(),front:'front',review:{}}) // d’autres résultats
  if(state.step!==step){
   if(state.step!=null)state.opened.delete(state.step)
   state.step=step
@@ -280,7 +285,10 @@ function preserving(draw){
  const rank=key?[...$$(key)].indexOf(el):-1
  const offsets=[...$$('main,aside,.tree,.atelier,.studio,.report,.film,.console,.console>.row,dialog,textarea')].map(e=>[e.scrollLeft,e.scrollTop])
  const selection=[el.selectionStart,el.selectionEnd,el.selectionDirection]
+ const unfolded=[...$$('details')].map(e=>e.open)
  draw()
+ const details=$$('details')
+ if(details.length===unfolded.length)details.forEach((e,i)=>e.open=unfolded[i])
  if(!el.isConnected){
   const next=(key&&$$(key)[rank])??(dialog.open?$('[data-a=close]'):$('nav [aria-current]'))
   if(next){
@@ -380,4 +388,4 @@ window.addEventListener('hashchange',()=>{
  render()
 })
 if(DEMO)goTo('multi')
-else app.innerHTML='<main class="welcome"><p>Cette interface attend le nouveau serveur. Ouvre demo.html pour essayer la maquette.</p></main>'
+else watch()

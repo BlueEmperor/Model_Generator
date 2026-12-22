@@ -7,7 +7,7 @@ function images(i){
   if(hero&&!first.includes(hero))first[3]=hero
   return first.map(h=>h.image)
  }
- if(i===1)return a.steps[1].status==='done'&&!a.run.raw?['raw']:[]
+ if(i===1)return a.steps[1].status==='done'&&!a.run.raw&&has('raw')?['raw']:[]
  if(i===2)return a.views.filter(v=>v.image).map(v=>v.image)
  return a.passes[a.run.pass-1]?['r'+a.run.pass]:[]
 }
@@ -28,7 +28,7 @@ function summary(i,settings=data.asset.settings){
  return [mode==='direct'?`Prompt direct · ${count} × ${model}`:`Gemini · ${count} × ${model}`,
  `${gpu} · ${quality.split('_')[0]} · Texture ${+texture/1024}K`,
  `Argile ${+clay/1024}K · Seuil ${ratio(iou)}`,
- `${agent} · ${data.agents[agent][agentModel][0]} · ${effort}`][i]
+ `${agent} · ${modelName(agentModel)} · ${effort}`][i]
 }
 function taskList(s){
  return `<div class="tasklist">${s.tasks.map((t,i)=>{
@@ -82,7 +82,7 @@ function stepCard(i){
  const a=data.asset,s=a.steps[i],st=s.status
  const live=i===(liveStep()<0?3:liveStep()),state=panels(),open=state.opened.has(i),settings=state.settings.has(i)
  const locked=['running','stopping','waiting','done'].includes(st)
- const brief=st==='done'?(i===3&&!a.run.pass?NO_PASS:s.summary):['blocked','draft','ready'].includes(st)?summary(i):st==='stopped'?'Calcul interrompu':st==='error'?'Peinture interrompue':operation(a)
+ const brief=st==='done'?(i===3&&!a.run.pass?NO_PASS:s.summary):['blocked','draft','ready'].includes(st)?summary(i):st==='stopped'?'Calcul interrompu':st==='error'?'Interrompue par une erreur':operation(a)
  const auto=i?toggle('auto-'+i,'Auto',a.auto[i],'Démarrage automatique · '+s.name):''
  const preview=i===3&&open?'':strip(i)
  const more=st!=='stopping'&&(i<2||locked||['error','stopped'].includes(st))?btn('stepMenu-'+i,'More','','mini','Actions · '+s.name):'<span class="mini space"></span>'
@@ -95,7 +95,8 @@ function stepCard(i){
   const tasks=['running','waiting','stopped','error','stopping'].includes(st)?taskList(s):''
   const body=edit?descriptionForm(a):i===3&&st!=='blocked'?resultPanel():!i&&s.question==='hero'?heroRibbon():''
   const controls=btn('settings-'+i,'SlidersHorizontal',(locked?'Réglages utilisés':'Réglages')+ic(settings?'ChevronUp':'ChevronDown',14),'settingsBtn','',`aria-expanded="${settings}"`)
-  const stop=['drive','login'].includes(s.question)?btn('stop','Square','Arrêter','stop border'):''
+  // shortcut: une question occupe la seule exécution du serveur, il faut donc pouvoir l’arrêter. À retirer avec la file du lot 3.
+  const stop=st==='waiting'&&(!DEMO||['drive','login'].includes(s.question))?btn('stop','Square','Arrêter','stop border'):''
   const note=i===1&&a.run.gpu?`<small>GPU · ${safe(a.run.gpu)}</small>`:''
   content=`<div class="detail">${body}${tasks}${info(i)}
   ${settings?st==='done'&&imported(i)?`<p>Fichier importé · ${safe(imported(i).name)}</p>`:settingsGrid(i,locked):''}
@@ -104,12 +105,17 @@ function stepCard(i){
  return `<article class="stage ${safe(st)} ${live?'live':''}" id="step${i}"><span class="pin">${statusIcon(st)}</span>${head}${content}</article>`
 }
 function welcome(){
+ if(!project())return firstProject()
  return `<main class="welcome"><div>${mark}<h1>${data.asset?'Choisis une variante':'Ton premier objet'}</h1><p>${data.asset?'Ouvre un résultat dans la bibliothèque.':'Donne-lui un titre. Tu pourras le décrire juste après.'}</p>${data.asset?btn('pipeline','PanelLeft','Bibliothèque','primary'):btn('new','Plus','Nouvel objet','primary')}</div></main>`
+}
+function firstProject(){
+ return `<main class="welcome"><div>${mark}<h1>Ton premier projet</h1><p>Un projet est un dossier qui réunit tes objets.</p>${btn('newProject','Plus','Créer un projet','primary')} ${btn('openFolder','FolderOpen','Ouvrir un dossier','border')}</div></main>`
 }
 function pipeline(){
  const a=data.asset
  let main
  if(!a)main=welcome()
+ else if(!a.settings)main=`<main><div class="track"><h1>${safe(a.name)}</h1><div class="notice" role="alert"><p>${safe(a.steps[0].message)}</p></div></div></main>` // fiche illisible
  else if(a.group)main=`<main>${groupPage(a)}</main>`
  else {
   const count=a.steps.filter(s=>s.status==='done').length
@@ -141,18 +147,19 @@ const pipelineActions={
  dequeue(){command('dequeue')},
  stop(){
   const a=data.asset,s=a.steps[liveStep()]
+  if(!s)return // il vient de finir
   confirmation(`Arrêter ${safe(displayName(a))} ?`,`<b>${safe(s.name)} · ${safe(operation(a))}</b><br>${liveStep()===1?'Le GPU Colab sera libéré. ':liveStep()<3?'Une demande déjà envoyée à Flow peut finir à distance. ':''}Les résultats complets seront conservés. Les autres objets continuent.`,'halt','Arrêter')
  },
- halt(){confirmAction('stop')},
+ halt(){dialog.close();send('stop',dialog.scope)}, // sans attendre la fin de l’arrêt
  resume(){if(dialog.open)confirmAction('resume');else command('resume')},
  answer(){
   const s=data.asset.steps[liveStep()]
-  if(s.status==='waiting')QUESTIONS[s.question].open()
-  else confirmation('Échec · '+safe(s.name),safe(s.message),'resume','Réessayer')
+  if(s?.status==='waiting')QUESTIONS[s.question].open()
+  else if(s?.status==='error')confirmation('Échec · '+safe(s.name),safe(s.message),'resume','Réessayer')
  },
  stepMenu(i){
   const s=data.asset.steps[i],off=busy(data.asset)?'disabled':''
-  const again=['blocked','draft','ready','queued'].includes(s.status)?'':btn('rerun-'+i,'RotateCcw','Modifier et recommencer')+btn('copyStep-'+i,'Copy','Dupliquer depuis cette étape')
+  const again=['blocked','draft','ready','queued'].includes(s.status)?'':(i==0&&byHand()?'':btn('rerun-'+i,'RotateCcw','Modifier et recommencer'))+btn('copyStep-'+i,'Copy','Dupliquer depuis cette étape')
   const files=[btn('importHero','ImagePlus','Importer un héros','','',off),btn('importRaw','Box','Importer un GLB brut','','',off)][i]??''
   popup(safe(s.name),`<div class="files">${again}${files}${btn('history','History','Historique')}${btn('files','Folder','Fichiers')}</div>${files&&off?'<p>Arrête d’abord le travail en cours pour importer un fichier.</p>':''}`)
  }

@@ -115,6 +115,8 @@ function chooseAgent(changes) {
   if (!models[agentModel][1].includes(effort)) effort = 'high'
   saveSettings({ agent, agentModel, effort })
 }
+/** Son identifiant s’il n’est plus dans les listes. */
+const modelName = (id) => Object.values(data.agents).find((models) => models[id])?.[id][0] ?? id
 function agentList(key, label) {
   const { agent, agentModel } = values()
   const models = data.agents[agent]
@@ -197,24 +199,31 @@ function setting(key,input){
  const help=HELP[key]?`<details class="help"><summary aria-label="Aide · ${FIELDS[key].label}">${ic('CircleHelp',15)}</summary><p>${HELP[key]}</p></details>`:''
  return `<div class="setting ${key}Field"><div class="row">${FIELDS[key].label}${help}</div>${input}</div>`
 }
-function saveSettings(changes,redraw=true){
+async function saveSettings(changes,redraw=true){
  if(revision){
   Object.assign(revision.settings,changes)
   if(redraw)revisionForm()
  }else if(dialog.matches('.machine')){
-  command('machine',{changes})
+  const saved=command('machine',{changes})
   if(redraw)machineForm()
+  if(await saved&&dialog.matches('.machine'))machineForm()
  }else{
   command('settings',{changes})
   if(redraw)render()
  }
 }
+/** Ce que Reprendre ne change plus : la demande partie au premier départ, et la taille des rendus déjà orientés. */
+function frozen(i){
+ const {series,run,used,steps}=data.asset
+ if(DEMO||revision||!['stopped','error'].includes(steps[i].status))return {}
+ return [{model:run.imageModel,count:series.at(-1)?.count},{},run.front?{clay:used.clay}:{},{}][i]
+}
 function settingsGrid(i,locked=false){
- const a=data.asset
- const fields=STEP_UI[i].settings.map(key=>{
-  if(!locked)return field(key)
-  const value=a.settings[key]
-  const text=key==='agentModel'?data.agents[a.settings.agent][value][0]:key==='autoViews'?value?'Activée':'Désactivée':value
+ const a=data.asset,finished=a.steps[i].status==='done'
+ const fields=STEP_UI[i].settings.filter(key=>key in a.settings).map(key=>{
+  if(!locked&&!(key in frozen(i)))return field(key)
+  const value=frozen(i)[key]??(finished&&a.used?a.used[key]??'Non renseigné':a.settings[key])
+  const text=key==='agentModel'?modelName(value):key==='autoViews'?value?'Activée':'Désactivée':value
   return setting(key,`<output>${safe(text)}</output>`)
  }).join('')
  return `<div class="inline settingsGrid">${fields}</div>
@@ -222,10 +231,13 @@ function settingsGrid(i,locked=false){
  ${i===3?`<details class="limits"><summary>Limites de l’abonnement</summary>${quotas()}</details>`:''}`
 }
 function machineForm(){
+ dialog.className='machine' // `values` regarde quelle fenêtre est ouverte
+ if(!dialog.open)dialog.showModal()
  popup('Réglages de la machine',`<div class="inline">${SERVICES.map(field).join('')}</div>${footer(toggle('notifications','Notifications',data.machine.notifications),btn('close','Check','Terminé','primary'))}`,'machine')
 }
-/** Ce qui sera archivé à partir de `step`, puis ce qui repartira seul. `keep` : rien n’est archivé, un brut importé reste. */
-function consequences(step,keep=false){
+/** Ce qui sera archivé à partir de `step`, puis ce qui repartira seul. `keep` : rien n’est archivé, un brut importé reste.
+ `images` : les propositions, archivées aussi ou gardées. */
+function consequences(step,keep=false,images=true){
  const a=data.asset
  const affected=keep?[]:a.steps.slice(step).filter(s=>!['blocked','draft','ready','queued'].includes(s.status))
  const next=[]
@@ -235,7 +247,7 @@ function consequences(step,keep=false){
   next.push(a.steps[i].name)
  }
  return `<div class="affected"><b>Résultats à archiver</b><p>${affected.map(s=>safe(s.name)).join(' · ')||'Aucun'}</p>
- <p>${['Images et détourage','Brut GLB','Vues et grilles','Passes et modèle'].slice(step,step+affected.length).join(' · ')}</p>
+ <p>${[images?'Images et détourage':'Héros et détourage','Brut GLB','Vues et grilles','Passes et modèle'].slice(step,step+affected.length).join(' · ')}</p>
  <p>Relance automatique après validation · ${safe(next.join(' → ')||'Aucune')}</p>
  ${busy(a)?'<p>Le travail en cours sur cet objet sera interrompu.</p>':''}</div>`
 }
@@ -250,7 +262,7 @@ const controlActions={
  services:machineForm,
  notifications(){saveSettings({notifications:!data.machine.notifications})},
  rerun(i){revision={step:+i,settings:{...data.asset.settings}};revisionForm()},
- again(){confirmAction('rerun',revision);revision=null},
+ async again(){if(!await confirmAction('rerun',revision))dialog.close()}, // même si la fenêtre a été redessinée ; sa fermeture oublie `revision`
  validate(){saveSettings({autoViews:!values().autoViews})},
  adjust,
  choose(argument){

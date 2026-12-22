@@ -28,7 +28,7 @@ import projects
 import settings
 from services import limits
 from snapshot import live, media, snapshot
-from state import card, hero_ready
+from state import card, hero_ready, title
 from steps import pick, rebuild
 
 PIPELINE = [sys.executable, "-m", "pipeline"]
@@ -45,6 +45,7 @@ class Job:
         self.step, self.task, self.question = None, 0, None
         self.started = self.ended = None
         self.run, self.failed = 0, set()  # numéro du lancement, et ses objets en échec pendant que les autres continuent
+        self.paused = set()  # ceux qui l'ont quitté, devant une étape dont Auto est coupé
         self.events = deque(maxlen=500)  # du plus récent au plus ancien
 
     def start(self, assets: list[Path]) -> None:
@@ -58,7 +59,7 @@ class Job:
         self.channel, self.assets, self.working = ours, assets, []
         self.step, self.task, self.question = None, 0, None
         self.started, self.ended = time.time(), None
-        self.run, self.failed = self.run + 1, set()
+        self.run, self.failed, self.paused = self.run + 1, set(), set()
         self.running, self.stopped = True, False
         self.listener = threading.Thread(target=self._listen, daemon=True)
         self.listener.start()
@@ -82,6 +83,8 @@ class Job:
                             settings.started(asset, self.step)
                     except (OSError, ValueError, KeyError) as error:  # le travail continue, et ce fil doit l'écouter
                         self.record("Pipeline", f"Réglages utilisés non enregistrés : {error}", level="warning")
+                case "pause":
+                    self.paused.add(message["asset"])
                 case "task":
                     self.task = message["number"]
                 case "question":
@@ -95,6 +98,9 @@ class Job:
         about = [asset] if asset else [a.name for a in self.assets]
         self.events.appendleft({"time": time.strftime("%H:%M:%S"), "tool": tool, "text": text, "assets": about, "level": level, "run": self.run})
 
+    def active(self) -> list[Path]:
+        return [asset for asset in self.assets if asset.name not in self.paused]
+
     def asks(self, asset: Path, name: str | None = None) -> bool:
         question = self.question  # le fil qui écoute la pipeline peut la retirer entre deux lignes
         return bool(question) and asset in self.working and question["asset"] in (None, asset.name) and name in (None, question["name"])
@@ -106,16 +112,22 @@ class Job:
         self.channel.send(content)
 
     def stop(self) -> None:
+        self.interrupt()
+        self.wait()
+
+    def interrupt(self) -> None:
         """Comme Ctrl+C : la pipeline rend le GPU avant de finir. Jamais SIGTERM, qui sauterait cette étape."""
-        if not self.running:
-            return
-        if not self.stopped:
+        if self.running and not self.stopped:
             self.stopped = True
             self.record("Pipeline", "Arrêt demandé")
             try:
                 os.killpg(self.process.pid, signal.SIGINT)
             except ProcessLookupError:  # elle vient de finir
                 pass
+
+    def wait(self) -> None:
+        if not self.running:
+            return
         self.listener.join(STOP_MAX_WAIT_S)
         if self.running:
             raise ValueError("La pipeline ne s'arrête pas. Vérifie sur Colab que le GPU est bien rendu.")
@@ -172,9 +184,14 @@ def _change_project(root: Path, content: dict) -> None:
         projects.update_project(root, output=output)
 
 
-def _idle() -> None:
-    if job.running:
-        raise ValueError("Un travail est en cours : arrête-le d'abord.")
+def _idle(asset: Path | None = None) -> None:
+    """Refuse si un travail est en cours. `asset` : le sien est accepté, et arrêté par celui qui appelle."""
+    active = [a for a in job.active() if live(a, job)[1] not in ("done", "error")]
+    if not active:  # plus rien à calculer : la pipeline finit de se fermer
+        job.wait()
+    if job.running and active != [asset]:
+        names = " et ".join(f"« {title(a)} »" for a in active if a != asset)
+        raise ValueError(f"Un travail est en cours{f' sur {names}' if names else ''} : arrête-le d'abord, ou attends la fin.")
 
 
 def _launch(assets: list[Path]) -> None:
@@ -198,17 +215,18 @@ def _resume(asset: Path, _content: dict) -> None:
 
 
 def _stop(asset: Path, _content: dict) -> None:
-    if job.running and asset not in job.assets:  # la page montrait un calcul déjà fini
+    if job.running and asset not in job.active():  # la page montrait un calcul déjà fini
         raise ValueError("Cet objet n'est pas en cours de calcul.")
-    job.stop()
+    job.interrupt()
 
 
 def _rerun(asset: Path, content: dict) -> None:
-    _idle()
+    _idle(asset)
     if content["step"] not in range(len(pipeline.PRODUCTS)):
         raise ValueError("Cette étape n'existe pas.")
     pipeline.check_reset(asset, content["step"])  # avant d'enregistrer les réglages
     settings.write(asset, content.get("settings", {}))
+    job.stop()
     _reset(asset, content["step"])
     _launch([asset])
 
@@ -221,20 +239,21 @@ def _reset(asset: Path, step: int, also: tuple[str, ...] = ()) -> None:
 def _restart(asset: Path, content: dict) -> None:
     if content["pass"] not in [int(path.name) for path in check.passes(asset)]:
         raise ValueError("Cette passe n'existe pas.")
-    others = [a for a in job.assets if a != asset] if job.running else []
+    _idle(asset)
     job.stop()
     rebuild.restart(asset, content["pass"], content["message"])
     projects.update(asset, version=card(asset)["version"] + 1)
-    _launch([asset, *others])
+    _launch([asset])
 
 
 def _hero(asset: Path, content: dict) -> None:
     if job.asks(asset, "hero"):
         job.answer("hero", asset, {"number": content["number"]})
         return
-    _idle()
+    _idle(asset)
     if f"p{content['number']}" not in media(asset):
         raise ValueError("Cette proposition n'existe pas.")
+    job.stop()
     _forget_hero(asset)
     pick.keep(asset, content["number"])
     _launch([asset])
@@ -246,9 +265,10 @@ def _series(asset: Path, content: dict) -> None:
         projects.update(asset, description=description)
         job.answer("hero", asset, {"subject": description})
         return
-    _idle()
+    _idle(asset)
     if not (asset / "request.json").is_file():
         raise ValueError("Cet objet n'a pas encore de proposition.")
+    job.stop()
     _forget_hero(asset)
     projects.update(asset, description=description)
     pick.new_series(asset, description)
@@ -275,7 +295,7 @@ ASSET_ACTIONS = {
 
 
 def _auto(asset: Path, step: int, enabled: bool) -> None:
-    """Enregistré seulement : la pipeline s'arrêtera aux étapes sans Auto à partir du lot 2 de la refonte."""
+    """Enregistré seulement : la pipeline le lit au moment de passer à cette étape."""
     if step not in (1, 2, 3) or not isinstance(enabled, bool):
         raise ValueError("Cette étape n'a pas de démarrage automatique.")
     projects.update(asset, auto=[enabled if n == step else on for n, on in enumerate(card(asset)["auto"])])
@@ -327,9 +347,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(400)
             return
         content = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)))
+        name = self.path.removeprefix("/send/")
         try:
             with lock:
-                self._json(act(self.path.removeprefix("/send/"), content))
+                answer = act(name, content)
+            if name == "stop":  # sans le verrou : rendre le GPU est long, et la page peut servir pendant ce temps
+                job.wait()
+            self._json(answer)
         except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError) as error:
             self._json({"error": str(error) if isinstance(error, (ValueError, OSError, RuntimeError)) else "Demande incomplète."}, 400)
 

@@ -5,7 +5,9 @@
 ## Fonctionnement du code
 
 - Lancement : `uv run main.py` ouvre l'interface (`http://127.0.0.1:8765/`). Ctrl+C dans le terminal arrête tout proprement, GPU compris.
-- `server.py` sert la page et lance `pipeline.py` dans un processus à part, un seul à la fois. Chaque étape de `STEPS` traite tous les objets d'un coup.
+- `server.py` sert la page et lance `pipeline.py` dans un processus à part, un seul à la fois. La page ne lance qu'un objet : si un autre calcule, le serveur refuse et le nomme.
+- **Auto** : `STEPS` (`pipeline.py`) regroupe les dix opérations par étape de la page. `run` s'arrête avant une étape dont Auto est coupé, relu à ce moment-là dans `objet.json`. L'étape où en était l'objet au lancement part toujours : l'utilisateur vient de la demander. L'objet quitte alors le lancement (`link.pause`), et ses fichiers donnent l'état « Prête ».
+- **La page** : `interface/live.js`. Les ordres partent un par un, dans l'ordre. Une saisie s'affiche tout de suite et attend le serveur s'il ne répond pas ; tout le reste n'est montré qu'une fois accepté. Les commandes pas encore faites côté serveur sont cachées par `LATER`, dans ce fichier : en retirer une la fait apparaître.
 - `link.py` est le seul lien entre les deux : `event()` raconte, `ask()` pose une question et attend la réponse. `snapshot.py` lit les projets et donne à la page sa forme de données, celle de `interface/data.js`. Il n'envoie le détail que de l'objet affiché.
 - **Projets** : `projects.py`. Un projet = un dossier avec `projet.json` et `objets/<id>/objet.json`, où qu'il soit. `projets.json` (dans le dépôt, ignoré par git) liste les projets connus de la machine et la dernière sélection. L'identifiant d'un objet est le nom de son dossier, comme `coffre-3f9a2c` : il ne change jamais, même si on renomme l'objet. Un dossier sans `objet.json` n'est pas un objet. Un dossier d'objet copié à la main dans un autre projet est signalé : le renommer en fait un objet à part.
 - **Qui écrit quoi** : le serveur est seul à écrire `objet.json` (titre, description, réglages, Auto, numéro d'exécution). `request.json` est la demande figée au premier départ (`prepare` dans `pipeline.py`). `drive.json` appartient à `steps/trellis.py`.
@@ -27,6 +29,7 @@
 
 ## Fait
 
+- [x] Refonte, lot 2 (2026-12-22) : la vraie page pilote le serveur, projet par projet et objet par objet. Tout le parcours est joué dans Chrome par `test_page` (`tests/test_serveur.py`), avec la vraie `pipeline.run` et de fausses étapes. Page regardée aussi sur une copie des vrais objets. **Aucun essai réel avec Flow, Colab ou un agent.**
 - [x] Refonte, lot 1 (2026-12-22) : projets, réglages par objet, brouillons, clés Drive, migration sur copie. Testé avec un faux Drive et une fausse pipeline seulement : **la nouvelle clé n'a pas encore servi avec le vrai Drive et le vrai notebook**. `assets/` a été copié dans `~/Documents/Projets_3D/Mes objets` (4 objets, chaque fichier comparé). L'original reste en place : ne pas le supprimer sans l'accord de l'utilisateur.
 - [x] Interface (2026-12-22) — [Réglages par étape, préparation de plusieurs objets et relance](../interface/README.md), vérifiés dans la démo et avec le serveur de test.
 
@@ -41,8 +44,10 @@
 
 ## Points ouverts
 
-- **Refonte en cours, branche `refonte-interface`** : lots 0 et 1 de `notes/plan_refonte_interface.md` faits. Le serveur parle la nouvelle langue, mais la vraie page n'est pas branchée : c'est le lot 2. `test_page` de `tests/test_serveur.py` est sauté en attendant. La version utilisable, avec `assets/`, est sur `etapes-1-et-3`.
-- Tests : ne jamais laisser une fausse pipeline appeler les vraies étapes. Le 2026-12-22, un test a lancé `agy` quelques secondes par ce chemin ; celle de `tests/test_serveur.py` refuse maintenant tout programme.
+- **Refonte en cours, branche `refonte-interface`** : lots 0, 1 et 2 de `notes/plan_refonte_interface.md` faits. Prochain : lot 3, la file et Suivi. L'ancienne version, avec `assets/`, est sur `etapes-1-et-3`.
+- Une question posée occupe la seule exécution : tant qu'un objet attend une réponse, aucun autre ne peut démarrer. La page montre donc Arrêter à côté de chaque question (`shortcut` dans `interface/pipeline.js`), à retirer avec la file.
+- « Échec » et son message ne durent que jusqu'au lancement suivant, ou jusqu'à l'arrêt du serveur. Ensuite l'objet est « Arrêtée » et n'est plus dans Suivi. À garder par objet au lot 3.
+- Tests : ne jamais laisser une fausse pipeline appeler les vraies étapes. Le 2026-12-22, un test a lancé `agy` quelques secondes par ce chemin. Celle de `tests/test_serveur.py` refuse tout programme, et toute étape qu'elle ne remplace pas.
 - Reprise d'une passe : testée sans vrai agent. Les passes faites avant le 2026-12-22 n'ont pas de copie de `notes.md` ni des critiques : en repartir (sauf de la dernière) fait recommencer les notes.
 - Interface branchée le 2026-12-22, essayée avec une fausse pipeline et un faux CLI Colab seulement (`tests/test_serveur.py`, `tests/test_colab.py` : la VM est rendue même si on arrête pendant qu'elle est louée ou rendue). **Reste à faire : un parcours réel complet depuis la page** (sur `etapes-1-et-3`, ou à la fin de la refonte), en surveillant surtout l'accord Drive et l'arrêt pendant le calcul sur Colab.
 - Déposer à la main un autre `hero_cut.png` sur un objet déjà avancé ne refait pas la suite : passer par « Relancer ici » sur le brut 3D.

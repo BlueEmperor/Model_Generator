@@ -21,14 +21,16 @@ document.addEventListener('keydown',e=>{
   navigationActions.drawer()
  }
 })
-function selectObject(id){
+/** Affiche un objet. Faux s’il n’a pas pu l’être : l’appelant agirait sur un autre. */
+async function selectObject(id){
  dialog.close()
  const a=findAsset(id)
  drawer=false
- send('select',{asset:id,project:a.project})
+ await send('select',{asset:id,project:a.project})
+ return data.asset?.slug===id
 }
-function visit(id){
- selectObject(id)
+async function visit(id){
+ if(!await selectObject(id))return
  const state=panels()
  state.opened.add(state.step<0?3:state.step)
  if(screen!=='pipeline')location.hash='pipeline'
@@ -66,13 +68,14 @@ function tree(){
  function row(a,nested){
    return a.group?branch(a.slug,a.name,all.filter(b=>b.parent===a.slug),a):objectRow(a,nested)
  }
- return project().folders.map((name,i)=>branch('f'+i,name,all.filter(a=>!a.parent&&a.folder===name))).join('')+all.filter(a=>!a.folder&&!a.parent).map(a=>row(a,false)).join('')
+ const folders=new Set([...project().folders,...all.map(a=>a.folder).filter(Boolean)]) // un objet copié à la main garde le sien
+ return [...folders].map((name,i)=>branch('f'+i,name,all.filter(a=>!a.parent&&a.folder===name))).join('')+all.filter(a=>!a.folder&&!a.parent).map(a=>row(a,false)).join('')
 }
 function sidebar(){
  const trash=data.assets.filter(a=>a.project===data.project&&a.trashed)
  return `<aside class="library ${drawer?'open':''}" aria-label="Bibliothèque">
- <div class="row">${btn('projects','Folder',`<span class="ellipsis">${safe(project().name)}</span>${ic('ChevronDown',15)}`,'grow project')}${btn('drawer',narrow.matches?'X':'PanelLeft','','','Fermer la bibliothèque')}</div>
- ${btn('new','Plus','Nouvel objet','primary')}
+ <div class="row">${btn('projects','Folder',`<span class="ellipsis">${safe(project()?.name??'Aucun projet')}</span>${ic('ChevronDown',15)}`,'grow project')}${btn('drawer',narrow.matches?'X':'PanelLeft','','','Fermer la bibliothèque')}</div>
+ ${project()?btn('new','Plus','Nouvel objet','primary'):''}
  <div class="search">${ic('Search',16)}<input type="search" value="${safe(query)}" placeholder="Rechercher" aria-label="Rechercher un objet" id="search"></div>
  <div class="row section"><h4>Objets · ${library().filter(a=>!a.group).length}</h4><div class="grow"></div>${btn('selection',selecting?'X':'Select','','mini',selecting?'Annuler la sélection':'Sélection multiple',pressed(selecting))}</div>
  <div class="tree">${tree()}</div>
@@ -99,7 +102,7 @@ function workRow(a,key,index,list){
  if(key==='waiting')actions=btn('decide-'+id,'',QUESTIONS[s.question].button,'attention')
  if(key==='running')actions=st==='stopping'?'<p>Arrêt en cours</p>':btn('haltAsk-'+id,'Square','Arrêter','border')
  if(key==='queued')actions=btn('up-'+id,'ChevronUp','','border','Monter',index?'':'disabled')+btn('down-'+id,'ChevronDown','','border','Descendre',index<list.length-1?'':'disabled')+btn('removeQueue-'+id,'X','Retirer','border')
- if(key==='error')actions=btn('errorLog-'+id,'Terminal','','border','Console de cet objet')+btn('retry-'+id,'RotateCcw','Réessayer','border')
+ if(key==='error')actions=btn('errorLog-'+id,'Terminal','','border','Console de cet objet')+(a.run.id==null?'':btn('retry-'+id,'RotateCcw','Réessayer','border')) // fiche illisible : rien à relancer
  if(key==='done')actions=btn('result-'+id,'Columns2','Atelier','border')
  return `<div class="work">${btn('visit-'+id,'',`${key==='queued'?`<small>${pad(data.queue.indexOf(id)+1)}</small>`:''}${thumb(a)}<span class="ellipsis">${safe(displayName(a))}<small>${safe(project(a.project).name)}</small></span>`,'job',displayName(a))}
  <div class="operation"><b>${safe(s.name)}</b><p>${safe(operation(a))}</p></div><div class="row">${actions}</div></div>`
@@ -129,8 +132,8 @@ function move(id,delta){
  command('move',{before},findAsset(id))
  $(`[data-a="visit-${CSS.escape(id)}"]`)?.focus()
 }
-function manage(id){
- selectObject(id)
+async function manage(id){
+ if(!await selectObject(id))return
  const a=data.asset
  popup(safe(displayName(a)),`<div class="files">${btn('rename','FileText','Renommer ou ranger')}${btn('duplicate','Copy','Dupliquer depuis une étape')}${btn('files','Folder','Fichiers')}${btn('history','History','Historique')}
  ${btn('discard','Trash','Mettre à la corbeille','danger','',busy(a)?'disabled':'')}</div>${busy(a)?'<p>Arrête d’abord le travail en cours.</p>':''}`)
@@ -160,13 +163,13 @@ const navigationActions={
    location.hash='suivi'
  },
  projects(){
-  popup('Projets récents',`<div class="files">${data.projects.map(p=>btn('switchProject-'+p.id,p.id===data.project?'FolderOpen':'Folder',safe(p.name))).join('')}</div>
-  ${footer(btn('paths','FolderOutput','Emplacement et export','border'),btn('openFolder','FolderOpen','Ouvrir un dossier','border'),btn('newProject','Plus','Créer un projet','primary'))}`)
+  popup('Projets récents',`<div class="files">${data.projects.map(p=>btn(p.missing?'openFolder':'switchProject-'+p.id,p.id===data.project?'FolderOpen':'Folder',safe(p.name)+(p.missing?`<small>Introuvable dans ${safe(p.path)}</small>`:''))).join('')}</div>
+  ${footer(project()?btn('paths','FolderOutput','Emplacement et export','border'):'',btn('openFolder','FolderOpen','Ouvrir un dossier','border'),btn('newProject','Plus','Créer un projet','primary'))}`)
  },
  switchProject(project){dialog.close();resetNavigation();send('select',{project})},
  newProject(){popup('Créer un projet',`<form data-kind="project"><label>Nom du projet<input required pattern=".*\\S.*" name="name"></label>${footer(cancel(),submit('Créer'))}</form>`)},
  openFolder(){popup('Ouvrir un projet',`<form data-kind="open"><label>Dossier du projet<input required name="path" placeholder="~/Documents/Projets_3D/Forge"></label>${footer(cancel(),submit('Ouvrir'))}</form>`)},
- paths(){popup('Emplacement et export',`<form data-kind="paths"><label>Dossier du projet<input required name="path" value="${safe(project().path)}"></label><label>Copie du GLB<input name="output" placeholder="Facultatif" value="${safe(project().output)}"></label>${footer(cancel(),submit('Enregistrer'))}</form>`)},
+ paths(){popup('Emplacement et export',`<form data-kind="paths"><p>Pour déplacer ce projet, déplace son dossier, puis ouvre-le à sa nouvelle place.</p><label>Dossier du projet<input readonly name="path" value="${safe(project().path)}"></label><label>Copie du GLB<input name="output" placeholder="Facultatif" value="${safe(project().output)}"></label>${footer(cancel(),submit('Enregistrer'))}</form>`)},
  rename(){
   popup('Renommer ou ranger',`<form data-kind="rename"><label>Titre<input required pattern=".*\\S.*" name="name" value="${safe(data.asset.name)}"></label><label>Dossier<input list="folders" name="folder" value="${safe(data.asset.folder)}" placeholder="Aucun dossier"><datalist id="folders">${project().folders.map(f=>`<option value="${safe(f)}"></option>`).join('')}</datalist></label>${footer(cancel(),submit('Enregistrer'))}</form>`)
  },
@@ -180,17 +183,24 @@ const navigationActions={
  },
  restore(id){dialog.close();command('trash',{trashed:false},findAsset(id));visit(id)},
  finished(){finishedOpen=!finishedOpen;render()},
- decide(id){selectObject(id);ACTIONS.answer()},
+ async decide(id){if(await selectObject(id))ACTIONS.answer()},
  retry(id){command('resume',{},findAsset(id))},
- errorLog(id){selectObject(id);ACTIONS.log('Avertissements')},
- haltAsk(id){selectObject(id);ACTIONS.stop()},
+ async errorLog(id){if(await selectObject(id))ACTIONS.log('Avertissements')},
+ async haltAsk(id){if(await selectObject(id))ACTIONS.stop()},
  up:id=>move(id,-1),down:id=>move(id,1),
  removeQueue(id){command('dequeue',{},findAsset(id))},
- result(id){selectObject(id);location.hash='atelier'}
+ async result(id){if(await selectObject(id))location.hash='atelier'}
+}
+/** Le dossier ouvert est la copie d’un projet toujours en place. */
+function copyForm(path,other){
+ const choice=(value,text)=>`<label class="check"><input type="radio" name="copy" value="${value}" ${value==='clone'?'checked':''}> ${text}</label>`
+ popup('Ce projet est une copie',`<form data-kind="copy"><p>L’original est toujours dans <code>${safe(other)}</code>.</p><input type="hidden" name="path" value="${safe(path)}">
+ ${choice('clone','En faire un projet à part')}${choice('attach','L’utiliser à la place de l’original, dont les fichiers restent intacts')}${footer(cancel(),submit('Ouvrir'))}</form>`)
 }
 const navigationForms={
- project(form){resetNavigation();dialog.close();send('project',{name:form.get('name').trim()})},
- open(form){resetNavigation();dialog.close();send('open',{path:form.get('path').trim()})},
+ project(form){resetNavigation();confirmAction('project',{name:form.get('name').trim()})},
+ open(form){resetNavigation();confirmAction('open',{path:form.get('path').trim()})},
+ copy(form){confirmAction('open',Object.fromEntries(form))},
  paths(form){confirmAction('project',Object.fromEntries(form))},
  rename(form){confirmAction('edit',{changes:{name:form.get('name').trim(),folder:form.get('folder').trim()}});render()}
 }

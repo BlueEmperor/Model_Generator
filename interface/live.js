@@ -1,58 +1,60 @@
 'use strict'
 // La vraie pipeline, derrière server.py. demo.html charge data.js et demo.js à la place de ce fichier.
 const DEMO = false
-const EMPTY = { assets: [], asset: null, steps: [], events: [], run: {}, heroes: [], views: [], passes: [], critiques: [], settings: {} }
-let data = EMPTY
-let current = '', // l'objet affiché ; vide : le serveur choisit
-  received = '', // le dernier état reçu, pour ne redessiner que s'il change
-  offline = false
+const data = { agents: {}, machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], limits: {} }
+// Ce que le serveur ne sait pas encore faire : ces boutons sont cachés. À retirer d'ici, lot par lot.
+const LATER = new Set(['selection', 'mode', 'validate', 'notifications', 'variants', 'seriesInputs', 'importHero', 'importRaw', 'duplicate', 'copyStep', 'sideCopy', 'trash', 'discard'])
 
-/** Redessiner maintenant couperait un geste : un clic, un glisser, une saisie ou une liste ouverte. */
-let pointing = false,
-  typing = false
-addEventListener('pointerdown', () => (pointing = true), true)
-for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, () => (pointing = false))
-document.addEventListener('input', ({ target }) => (typing ||= !!target.closest('.inline')))
-document.addEventListener('focusout', () => (typing = false))
-document.addEventListener('change', () => (typing = false))
+let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
+  loaded = false,
+  offline = false,
+  redraw = false, // même si rien n'a changé : une valeur refusée doit reprendre l'ancienne
+  unsaved = 0, // saisies et sélections que le serveur n'a pas encore reçues
+  turn = 0, // change à chaque ordre : une lecture commencée avant est périmée
+  gesture = false // redessiner couperait un clic, un glisser ou un accent en cours de frappe
+for (const start of ['pointerdown', 'compositionstart']) addEventListener(start, (e) => (gesture = !e.button), true) // pas le clic droit : son menu avale la fin du geste
+for (const end of ['pointerup', 'pointercancel', 'blur', 'compositionend']) addEventListener(end, () => (gesture = false))
 
-async function refresh() {
-  const asked = current
-  let text
+/** Lit l'état du serveur. `now` : l'appelant a besoin du nouvel objet, même pendant un geste. */
+async function refresh(now = false) {
+  const started = turn
+  let next
   try {
-    const response = await fetch('data?asset=' + encodeURIComponent(current))
-    text = response.ok ? await response.text() : received // un fichier était en cours d'écriture : au prochain tour
-    if (offline) received = ''
-    offline = false
+    const response = await fetch('data?' + new URLSearchParams(shown))
+    if (!response.ok) return
+    next = { ...(await response.json()), limits }
   } catch {
-    if (!offline) {
-      offline = true
-      render()
-    }
-    return
+    return connection(false)
   }
-  if (pending || asked !== current) return // un autre objet a été choisi pendant la réponse
-  if (!text || text === received || pointing || typing || trigger) return
-  received = text
-  data = { ...EMPTY, ...JSON.parse(text) } // sans objet, le serveur n'envoie que les réglages
-  data.settings.style = profileOf(data.settings)
-  current = data.asset?.slug ?? ''
+  connection(true)
+  const field = document.activeElement
+  const unconfirmed = field.matches('.inline input') && field.value !== String(values()[field.name] ?? '')
+  if (unsaved || started !== turn || (!now && (gesture || trigger || unconfirmed))) return
+  // La description en cours de frappe est déjà à l'écran : la redessiner ferait perdre « Annuler ».
+  const typing = field.name === 'description'
+  const text = (state) => JSON.stringify(state, (key, value) => (typing && key === 'description' ? undefined : value))
+  // Le détail de l'objet affiché remplace son résumé : la page le reconnaît dans la liste.
+  const index = next.assets.findIndex((a) => a.slug === next.asset?.slug)
+  if (index >= 0) next.assets[index] = next.asset
+  const same = loaded && !redraw && text({ ...data, ...next }) === text(data)
+  Object.assign(data, next)
+  shown = { project: data.project, asset: data.asset?.slug ?? '' }
+  if (same && !now) return
+  loaded = true
+  redraw = false
+  closeList() // une liste ouverte empêcherait de redessiner
   render()
 }
-/** Les limites de l'abonnement choisi, relues toutes les 5 minutes : chaque lecture lance le CLI de l'agent. */
-const limits = {} // { fournisseur: { next, windows } } ; `windows` : null si la lecture a échoué
-async function loadLimits() {
-  const { agent } = data.settings
-  if (!agent || document.hidden || Date.now() < limits[agent]?.next) return
-  const entry = (limits[agent] = { ...limits[agent], next: Date.now() + 300_000 })
-  try {
-    const response = await fetch('limits?agent=' + encodeURIComponent(agent))
-    entry.windows = response.ok ? await response.json() : null
-  } catch {
-    entry.windows = null
-  }
-  received = '' // le prochain tour redessine, sans couper un geste
+function connection(works) {
+  if (offline === !works) return
+  offline = !works
+  closeList()
+  if (loaded) render()
+  else if (offline) app.innerHTML = `<main class="welcome"><p>${OFFLINE}</p></main>`
 }
+const OFFLINE = 'Le serveur ne répond pas. Relance « uv run main.py ».'
+const corner = () => (offline ? `<div class="online row" role="alert">${OFFLINE}</div>` : '')
+
 async function watch() {
   try {
     await refresh()
@@ -62,35 +64,82 @@ async function watch() {
   }
   setTimeout(watch, 1000)
 }
-document.addEventListener('DOMContentLoaded', watch)
 
-/** Transmet une réponse ou un ordre de l'utilisateur. Rend la raison d'un refus. */
-async function send(name, content = {}) {
-  let refusal
+// Ce qui s'affiche sans attendre la réponse, et attend le retour du serveur au lieu de se perdre.
+const SAVED = { edit: (a) => a, settings: (a) => a.settings, machine: () => data.machine }
+let last = Promise.resolve()
+
+/** Transmet un ordre, après ceux d'avant. Rend la raison d'un refus, une fois la page à jour. */
+function send(name, content = {}) {
+  if (name === 'ui') return handleUI(content)
+  turn++
+  const held = name in SAVED || name === 'select'
+  if (held) unsaved++
+  if (name in SAVED) Object.assign(SAVED[name](findAsset(content.asset)), content.changes)
+  const result = last.then(async () => {
+    const answer = await post(name, content)
+    if (held) unsaved--
+    turn++
+    if (name === 'select' && !answer.error) shown = { project: content.project, asset: content.asset ?? '' }
+    if (answer.project || answer.asset) shown = { project: answer.project ?? '', asset: answer.asset ?? '' }
+    if (answer.copy) copyForm(content.path, answer.copy)
+    if (answer.error) redraw = true
+    await refresh(name === 'select' || !!(answer.project || answer.asset))
+    if (answer.error) notify(answer.error)
+    return answer.error
+  })
+  if (name !== 'stop') last = result.catch(() => {}) // rendre un GPU est long : la suite n'attend pas
+  return result
+}
+async function post(name, content) {
   try {
-    const response = await fetch('send/' + name, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ asset: data.asset?.slug, ...content }),
-    })
-    const { error, asset } = await response.json()
-    refusal = error
-    if (asset) current = asset
-  } catch (error) {
-    console.error(error)
-    refusal = 'Le serveur ne répond pas. Relance « uv run main.py ».'
+    await attach(content)
+  } catch {
+    return { error: 'Une des images ajoutées n’est plus lisible.' }
   }
-  received = '' // même si rien n'a changé : un réglage refusé doit retrouver sa valeur
-  if (name !== 'settings') await refresh()
-  if (refusal) notify(refusal)
-  return refusal
+  let response
+  try {
+    response = await fetch('send/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(content) })
+  } catch {
+    connection(false)
+    if (!(name in SAVED)) return { error: OFFLINE }
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    return post(name, content)
+  }
+  return response.json().catch(() => ({ error: 'Le serveur a refusé cette demande.' }))
 }
-function showAsset(slug) {
-  current = slug
-  refresh()
+/** Les images ajoutées dans la page partent avec leur contenu ; celles du serveur gardent leur adresse. */
+async function attach({ references, changes, objects = [] }) {
+  const lists = [references, changes?.references, ...objects.map((one) => one.references)]
+  for (const image of lists.flat()) {
+    if (!image?.url.startsWith('blob:')) continue
+    const blob = await (await fetch(image.url)).blob()
+    image.url = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
+  }
 }
-async function modelBytes() {
-  const response = await fetch('model/' + encodeURIComponent(data.asset.slug))
+
+/** Les limites de l'abonnement, si elles sont dépliées : chaque lecture lance le CLI de l'agent, 5 minutes d'écart au moins. */
+const limits = {} // { fournisseur: { next, windows } } ; `windows` : null si la lecture a échoué
+async function loadLimits() {
+  const { agent } = values()
+  if (!agent || !$('.limits[open]') || document.hidden || Date.now() < limits[agent]?.next) return
+  const entry = (limits[agent] = { ...limits[agent], next: Date.now() + 300_000 })
+  try {
+    const response = await fetch('limits?' + new URLSearchParams({ agent }))
+    entry.windows = response.ok ? await response.json() : null
+  } catch {
+    entry.windows = null
+  }
+  if (revision) revisionForm()
+  else redraw = true
+}
+async function modelBytes(asset = data.asset) {
+  const response = await fetch('model/' + encodeURIComponent(asset.slug))
   if (!response.ok) throw new Error('model.glb : ' + response.status)
   return response.arrayBuffer()
 }

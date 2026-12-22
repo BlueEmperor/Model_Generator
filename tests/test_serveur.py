@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pty
+import shutil
 import signal
 import subprocess
 import sys
@@ -25,42 +26,91 @@ import projects
 import server
 from state import card, load_json
 
-# Même protocole que pipeline.py, sans aucun service : une série d'idées, le choix du héros, puis l'accord Drive.
+# La vraie pipeline, avec de fausses étapes : quatre images par série (Flow oublie la 3), puis chaque question à son tour.
+# Le brut calcule 60 s, sauf si le dossier de l'objet contient « vite », « panne » ou « sans_brut ».
 FAKE = '''
 import json, subprocess, sys, time
 from multiprocessing.connection import Connection
 from pathlib import Path
 sys.path.insert(0, {root!r})
-import link
-from PIL import Image
-from steps import heroes, ideas, pick
+import link, pipeline
+from PIL import Image, ImageDraw
+from state import load_json
+from steps import clay, cutout, grid, heroes, ideas, rebuild, trellis, views
 def refused(*_, **__): raise AssertionError("un test ne lance aucun programme")
 subprocess.Popen = refused  # jamais les vrais agy, Flow, Colab ou rclone
-ideas.run = lambda assets: [(a / "ideas.json").write_text(json.dumps([{{"title": str(n)}} for n in range(1, 99)])) for a in assets]
-heroes.run = lambda assets: None
-link.channel = Connection(int(sys.argv[1]))
-assets = [Path(p) for p in sys.argv[2:]]
-try:
-    for asset in assets:
-        if not (asset / "ideas.json").exists():
-            link.step("ideas", [asset])
-            (asset / "ideas.json").write_text(json.dumps([{{"title": f"Idée <b>{{n}}</b>"}} for n in range(1, 5)]))
-            (asset / "proposals").mkdir()
-            for n in (1, 2, 4):  # Flow a oublié la 3
-                Image.new("RGB", (64, 64), "red").save(asset / "proposals" / f"{{n:02d}}.png")
-    if todo := [a for a in assets if not pick.done(a)]:
-        link.step("pick", todo)
-        pick.run(todo)
-    for asset in assets:
-        (asset / "hero_cut.png").write_bytes((asset / "hero.png").read_bytes())
-    link.step("trellis", assets)
+for step in sum(pipeline.STEPS, []):
+    if step.__name__ not in ("steps.pick", "steps.pick_views"):  # elles ne font que poser une question
+        step.run = refused
+
+def picture(path, color):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = Image.new("RGB", (64, 64), "white")
+    ImageDraw.Draw(image).rectangle((16, 16, 48, 48), color)
+    image.save(path)
+
+def ideas_run(assets):
+    for a in assets:
+        (a / "ideas.json").write_text(json.dumps([{{"title": f"Idée <b>{{n}}</b>"}} for n in range(1, 99)]))
+
+def heroes_run(assets):
+    for a in assets:
+        request = load_json(a / "request.json")
+        for n in (1, 2, 4):
+            picture(a / "proposals" / f"{{request['proposals'] * (request['series'] - 1) + n:02d}}.png", "red")
+
+def cutout_run(assets):
+    for a in assets:
+        (a / "hero_cut.png").write_bytes((a / "hero.png").read_bytes())
+
+def trellis_run(assets):
     link.task(2)
     link.ask("drive", url="https://accounts.google.com/accord")
     link.task(3)
     if (assets[0] / "panne").exists():
         raise RuntimeError("Panne simulée")
+    if (assets[0] / "sans_brut").exists():
+        return link.event("Colab", "Pas de raw.glb", assets[0], "error")
     link.event("Colab", "TRELLIS.2 calcule")
-    time.sleep(60)
+    if not (assets[0] / "vite").exists():
+        time.sleep(60)
+    for a in assets:
+        (a / "trellis" / "trellis2_1024").mkdir(parents=True)
+        (a / "trellis" / "trellis2_1024" / "raw.glb").touch()
+
+def clay_run(assets):
+    for a in assets:
+        for view in views.CAMERAS:
+            picture(a / "views" / f"clay_{{view}}.png", "gray")
+        view = link.ask("front", a)["view"]
+        (a / "views" / "cameras.json").write_text(json.dumps({{"turn": clay.TURNS[view]}}))
+
+def paint(todo):
+    for a, wanted in todo.items():
+        for view in wanted:
+            picture(views._next_attempt(a, view), "red")
+
+def grid_run(assets):
+    for a in assets:
+        for view in views.CAMERAS:
+            for name in (view, f"clay_{{view}}"):
+                picture(a / "views" / "grid" / f"{{name}}.png", "red")
+
+def rebuild_run(assets):
+    for a in assets:
+        folder = a / "rebuild" / "passes" / "001"
+        picture(folder / "render_hero.png", "red")
+        (folder / "build.py").touch()
+        (folder / "measures.json").write_text(json.dumps({{"silhouettes": {{"hero": 0.9}}, "triangles": 12, "pieces_non_etanches": {{}}}}))
+        (a / "rebuild" / "model.glb").write_bytes(b"glTF")
+
+ideas.run, heroes.run, cutout.run, trellis.run, clay.run = ideas_run, heroes_run, cutout_run, trellis_run, clay_run
+views.paint, views.run = paint, lambda assets: paint({{a: list(views.CAMERAS) for a in assets}})
+grid.run, rebuild.run = grid_run, rebuild_run
+link.channel = Connection(int(sys.argv[1]))
+assets = [Path(p) for p in sys.argv[2:]]
+try:
+    pipeline.run(assets)
 except KeyboardInterrupt:
     (assets[0] / "gpu_rendu").touch()
     sys.exit(130)
@@ -283,7 +333,7 @@ class Serveur(unittest.TestCase):
         self.assertIn("error", self.order("auto", moved / "objets" / coffre.name, step=0, enabled=True))
 
     def test_repartir_d_une_passe(self):
-        """Pendant qu'un autre objet calcule : il est arrêté, puis relancé avec celui-ci."""
+        """Refusé tant qu'un autre objet calcule, sans le toucher."""
         coffre, epee = self.create("Coffre", "Épée")
         folder = coffre / "rebuild" / "passes" / "001"
         folder.mkdir(parents=True)
@@ -292,11 +342,44 @@ class Serveur(unittest.TestCase):
         self.order("start", epee, step=0)
         self.wait(lambda: self.question(epee))
         self.assertIn("n'existe pas", self.order("restart", coffre, **{"pass": 2, "message": ""})["error"])
-        self.assertTrue(self.job.running)
+        for name, content in (("restart", {"pass": 1, "message": ""}), ("rerun", {"step": 3, "settings": {"count": 1}}), ("start", {"step": 0})):
+            self.assertIn("en cours sur « Épée »", self.order(name, coffre, **content)["error"])
+        self.assertEqual((self.job.assets, card(coffre)["version"], card(coffre)["settings"]["PROPOSALS"]), ([epee], 1, config.PROPOSALS))
+        self.order("stop", epee)
         self.assertEqual(self.order("restart", coffre, **{"pass": 1, "message": "Affine"}), {})
-        self.assertEqual(self.job.assets, [coffre, epee])
+        self.assertEqual(self.job.assets, [coffre])
         self.assertIn("Affine", (coffre / "rebuild" / "reprise.md").read_text())
         self.assertEqual((card(coffre)["version"], card(epee)["version"]), (2, 1))
+
+    def test_auto(self):
+        """Une étape sans Auto attend, même coupé pendant celle d'avant. Le réactiver ne lance rien, et l'étape demandée part toujours."""
+        [asset] = self.create("Coffre")
+        (asset / "vite").touch()
+        steps = lambda: [s["status"] for s in self.shown(asset)["steps"]]
+        self.order("start", asset, step=0)
+        self.wait(lambda: self.question(asset) == "hero")
+        self.order("auto", asset, step=1, enabled=False)
+        self.order("hero", asset, number=1)
+        self.wait(lambda: steps() == ["done", "ready", "blocked", "blocked"])
+        self.assertEqual(self.order("auto", asset, step=2, enabled=False), {})
+        self.assertEqual(self.order("start", asset, step=1), {})  # la fin de la pipeline d'avant est attendue
+        self.wait(lambda: self.question(asset) == "drive")
+        self.order("drive", asset)
+        self.wait(lambda: steps() == ["done", "done", "ready", "blocked"])
+        self.wait(lambda: not self.job.running)
+        self.order("auto", asset, step=2, enabled=True)
+        self.assertEqual((steps()[2], self.job.running), ("ready", False))
+        self.assertNotIn("AGENT", card(asset)["used"])
+
+        [broken] = self.create("Canon")
+        (broken / "sans_brut").touch()
+        self.order("start", broken, step=0)
+        self.wait(lambda: self.question(broken) == "hero")
+        self.order("hero", broken, number=1)
+        self.wait(lambda: self.question(broken) == "drive")
+        self.order("drive", broken)
+        self.wait(lambda: not self.job.running)
+        self.assertEqual((self.shown(broken)["steps"][1]["message"], self.job.step), ("Pas de raw.glb", "trellis"))  # rien n'est tenté après
 
     def test_erreur(self):
         [asset] = self.create("coffre")
@@ -371,96 +454,202 @@ class Serveur(unittest.TestCase):
             self.assertEqual(refused.exception.code, 404, path)
             refused.exception.close()
 
-    @unittest.skip("vise l'ancienne page : à réécrire au lot 2 de la refonte, avec live.js")
     def test_page(self):
-        """Dans un vrai Chrome : créer un objet avec une référence, choisir, autoriser Drive, arrêter."""
-        reference = self.assets.with_name("ref.png")
+        """Dans un vrai Chrome : préparer, fermer, rouvrir, exécuter, arrêter et reprendre un objet, sans toucher aux autres."""
+        reference = self.folder / "ref.png"
         Image.new("RGB", (8, 8), "blue").save(reference)
+        root = projects.roots()[self.project]
+        (root / "objets").rename(root / "ailleurs")  # aucun projet utilisable au premier lancement
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome")
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.set_default_timeout(10_000)
             errors = []
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(self.url)
-            expect(page.locator("main")).to_contain_text("Aucun objet")
-            page.click("header [data-a=new]")
+
+            def visit():
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.set_default_timeout(10_000)
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(self.url)
+                return page
+
+            def pill(text):
+                expect(page.locator(".stage.live .pill")).to_have_text(text, timeout=15_000)
+
+            def answer(*clicks):
+                page.click(".live [data-a=answer]")
+                for action in clicks:
+                    page.click(f"dialog [data-a={action}]")
+
+            page = visit()
+            for screen in ("atelier", "pipeline"):
+                page.evaluate("name => location.hash = name", screen)
+                expect(page.locator("main")).to_contain_text("Ton premier projet")
+            (root / "ailleurs").rename(root / "objets")
+            expect(page.locator("main")).to_contain_text("Ton premier objet")
+
+            # Préparer : création multiple avec une référence, description, réglage, Auto. Rien ne se lance.
+            page.click("main [data-a=new]")
             names = page.locator("dialog [name=subject]")
             names.first.fill("Coffre")
             page.click("[data-a=addObject]")
             names.last.fill("Épée")
-            page.locator(".object [type=file]").last.set_input_files(reference)
-            page.click("dialog .primary")
-            page.click("[data-a=edit]")
-            self.assertEqual(page.locator(".object img").count(), 1)
-            page.click("[data-a=addObject]")
-            names.last.fill("Hache")
-            page.locator(".remove").last.click()
-            self.assertEqual(page.locator(".object").last.locator("img").count(), 1)
-            page.click("dialog .primary")
-            page.fill("[name=output]", "relatif")
-            page.press("[name=output]", "Tab")
-            expect(page.locator("#toast")).to_contain_text("chemin complet")
-            expect(page.locator("[name=output]")).to_have_value("")
+            page.locator(".object [type=file]").first.set_input_files(reference)
+            page.locator("dialog .primary").dispatch_event("click")
+            expect(page.locator("h1")).to_have_text("Coffre")
+            coffre, epee = projects.assets_in(root)
+            expect(page.locator(".refEditor img")).to_have_count(1)
+            self.assertTrue(page.is_disabled("[data-a=start-0]"))
+            page.locator("[name=description]").press_sequentially("Un coffre <b>en chêne</b> ")
+            expect(page.locator("#saveStatus")).to_have_text("Enregistré")
+            self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b> ")  # l'espace en cours de frappe reste
+            page.set_input_files("#refs", reference)
+            expect(page.locator(".refEditor img")).to_have_count(2)
+            page.click("[data-a=settings-0]")
             page.fill("[name=count]", "5")
-            page.click("[data-a=launch]")
+            page.press("[name=count]", "Tab")
+            page.click("[data-a=auto-1]")
+            expect(page.locator("[data-a=auto-1]")).to_have_attribute("aria-checked", "false")
+            for hidden in ("selection", "trash", "mode-0"):  # pas encore côté serveur
+                self.assertEqual(page.locator(f"[data-a={hidden}]").count(), 0)
+            page.click(f"[data-a=select-{epee.name}]")
+            expect(page.locator("h1")).to_have_text("Épée")
+            self.assertEqual(page.input_value("[name=description]"), "")
+            page.fill("[name=description]", "Une épée")
+            page.click(f"[data-a=select-{coffre.name}]")
+            expect(page.locator("h1")).to_have_text("Coffre")
+            # Une saisie non validée survit aux lectures du serveur ; un nouvel objet s'affiche même au milieu d'un geste.
+            page.fill("[name=count]", "7")
+            projects.update(epee, version=2)
+            page.wait_for_timeout(1300)
+            self.assertEqual((page.input_value("[name=count]"), card(coffre)["settings"]["PROPOSALS"]), ("7", 5))
+            page.fill("[name=count]", "5")
+            page.click("#model")
+            page.evaluate("slug => { select = selectObject(slug); gesture = true }", epee.name)
+            expect(page.locator("h1")).to_have_text("Épée")
+            page.evaluate("gesture = false")
+            self.assertEqual(page.input_value("[name=description]"), "Une épée")
+            page.click(f"[data-a=select-{coffre.name}]")
+            expect(page.locator("h1")).to_have_text("Coffre")
+            page.set_viewport_size({"width": 390, "height": 800})
+            page.click(".drawerButton")
+            page.click(f"[data-a=select-{coffre.name}]")  # déjà affiché : le tiroir se ferme quand même
+            expect(page.locator(".library.open")).to_have_count(0)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            self.assertFalse(self.job.running)
+            untouched = (epee / "objet.json").read_bytes()
 
-            page.click(".notice [data-a=answer]")
+            # Fermer, rouvrir : tout est retrouvé.
+            page.close()
+            page = visit()
+            expect(page.locator("h1")).to_have_text("Coffre")
+            self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b>")
+            expect(page.locator(".refEditor img")).to_have_count(2)
+            self.assertTrue(page.evaluate("[...document.images].every(i => i.naturalWidth)"))
+
+            # Exécuter jusqu'à l'étape sans Auto.
+            page.click("[data-a=start-0]")
+            pill("À valider")
             self.assertTrue(page.title().startswith("À toi"))
-            self.assertIn("Idée <b>4</b>", page.inner_text("dialog"))  # affiché tel quel
+            self.assertEqual(load_json(coffre / "request.json")["proposals"], 5)
+            page.click(f"[data-a=select-{epee.name}]")
+            page.click("[data-a=start-0]")
+            expect(page.locator("#toast")).to_contain_text("en cours sur « Coffre »")
+            page.evaluate("location.hash = 'suivi'")
+            page.click(f"[data-a=decide-{coffre.name}]")
+            expect(page.locator("dialog")).to_contain_text("Idée <b>4</b>")  # affiché tel quel
+            page.click("dialog [data-a=pick-1]")
             page.click("dialog [data-a=pick-4]")
+            self.assertEqual(page.evaluate("[...panels().selected]"), [4])  # un seul, sans variantes
             page.click("dialog [data-a=keep]")
-            page.wait_for_function("data.assets.some(a => a.slug === 'epee' && a.status === 'waiting')")
-            page.click("#assetSelect")
-            page.get_by_role("option", name="Épée À toi").click()
-            page.click(".notice [data-a=answer]")
-            page.click("dialog [data-a=keep]")
-            expect(page.locator(".notice")).to_contain_text("Drive")
-            page.click(".notice [data-a=answer]")
+            page.evaluate("location.hash = 'pipeline'")
+            pill("Prête")
+            self.assertEqual(page.evaluate("liveStep()"), 1)
+
+            # Arrêter pendant le calcul, puis reprendre.
+            page.click("[data-a=start-1]")
+            pill("À valider")
+            answer()
             self.assertEqual(page.get_attribute("dialog a", "href"), "https://accounts.google.com/accord")
             page.click("dialog [data-a=reply-drive]")
-            expect(page.locator(".stage.live .head")).to_contain_text("TRELLIS.2 calcule")
+            pill("En cours")
+            expect(page.locator("footer")).to_contain_text("TRELLIS.2 calcule")
+            page.click(".live [data-a=stop]")
+            page.click("dialog [data-a=halt]")
+            pill("Arrêtée")
+            self.assertTrue((coffre / "gpu_rendu").exists())
+            (coffre / "vite").touch()
+            page.click(".live [data-a=resume]")
+            pill("À valider")
+            answer("reply-drive")
+            expect(page.locator("#step2.live .pill")).to_have_text("À valider")
+            answer("face-left", "front")
+            expect(page.locator(".live .notice")).to_contain_text("Garde celles")
+            answer("redo-top", "views")
+            page.wait_for_function("data.asset.views.find(v => v.id === 'top').attempts.length === 2")
+            answer("views")
+            expect(page.locator(".progress")).to_contain_text("4 / 4")
+            self.assertEqual(load_json(coffre / "views/cameras.json")["turn"], -90)
+            self.assertEqual((epee / "objet.json").read_bytes(), untouched)
 
-            for screen in ("graphe", "atelier", "pipeline"):
-                page.evaluate("name => location.hash = name", screen)
-                expect(page.locator("nav [aria-current]")).to_have_text(screen.capitalize())
-            # Console ouverte pendant que l'agent change, puis saisie dans un champ que la page redessine.
-            page.click("[data-a=logs]")
-            page.click("[data-a=log-Avertissements]")
-            self.assertEqual(page.locator(".console .entry").count(), 0)
+            # Les réglages d'une étape finie sont ceux qui ont servi, et un autre héros archive la suite.
+            page.click("[data-a=expand-3] >> nth=0") if not page.is_visible("#step3 .detail") else None
+            page.click("[data-a=settings-3]")
+            expect(page.locator("#step3 .settingsGrid")).to_contain_text("GPT-6.3 Astra")
+            page.click("#step3 .limits summary")
             expect(page.locator(".quotas")).to_contain_text("59 %")
-            page.click(".agent button:has-text('Claude')")
-            self.wait(lambda: config.AGENT == "claude")
-            expect(page.locator(".quotas")).to_contain_text("indisponibles")
-            page.click("[data-a=logs]")
-            page.fill(".inline [name=count]", "6")
-            page.press(".inline [name=count]", "Tab")
-            page.wait_for_timeout(300)
-            page.fill(".inline [name=cut]", "autre-modele")
-            page.keyboard.press("Tab")
-            self.wait(lambda: config.CUTOUT_MODEL != self.saved["CUTOUT_MODEL"])
-            self.assertEqual((config.CUTOUT_MODEL, config.PROPOSALS), ("autre-modele", 6))
+            self.assertTrue(page.evaluate("$('.limits').open"))  # redessiner ne la referme pas
+            page.click("[data-a=gallery] >> nth=0")
+            page.click("dialog [data-a=pick-2]")
+            page.click("dialog [data-a=keep]")
+            self.assertIn("Reconstruction", page.inner_text(".affected"))
+            page.click("dialog [data-a=replace]")
+            pill("Prête")
+            self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.passes.length]"), [2, 0])
+            self.assertTrue((coffre / "archives/reprise_01/rebuild/model.glb").is_file())
 
-            # La confirmation permet de refaire le héros de l'objet affiché, même en cours de calcul.
-            page.click(".head [data-a=rerun-0]")
-            expect(page.locator("dialog")).to_contain_text("arrêté pour tous les objets")
-            page.click("dialog [data-a=again-0-stop]")
-            expect(page.locator(".notice")).to_contain_text("Choisis le héros")
-            self.assertTrue((self.assets / "epee/archives/reprise_01/hero.png").is_file())
-            self.assertEqual(json.loads((self.assets / "epee/request.json").read_text())["proposals"], 6)
-            self.assertTrue((self.assets / "coffre/hero.png").is_file())
+            # Ouvrir la copie d'un projet toujours en place : la page demande quoi en faire.
+            copy = root.with_name("Copie")
+            shutil.copytree(root, copy)
+            page.click("[data-a=projects]")
+            page.click("dialog [data-a=openFolder]")
+            page.fill("dialog [name=path]", str(root / "absent"))
+            page.click("dialog .primary")
+            expect(page.locator("#toast")).to_contain_text("n'est pas un projet")
+            page.fill("dialog [name=path]", str(copy))  # la fenêtre est restée ouverte
+            page.click("dialog .primary")
+            expect(page.locator("dialog")).to_contain_text(str(root))
+            page.click("dialog .primary")
+            expect(page.locator("dialog")).to_be_hidden()
+            self.assertEqual(len(projects.roots()), 2)
+            expect(page.locator(".objectRow")).to_have_count(2)
+            self.assertNotEqual(page.evaluate("data.project"), self.project)
 
-            page.click("[data-a=stop]")
-            page.click("[data-a=halt]")
-            expect(page.locator(".controls")).to_contain_text("Reprendre")
-            self.assertEqual(errors, [])
+            for screen in ("suivi", "atelier", "pipeline"):
+                page.evaluate("name => location.hash = name", screen)
+                expect(page.locator("nav [aria-current]")).to_contain_text(screen.capitalize())
+
+            # Un réglage refusé reprend sa valeur ; une saisie faite sans serveur n'est pas perdue.
+            page.click("[data-a=services]")
+            self.assertEqual(page.input_value("dialog [name=agy]"), config.AGY)
+            page.fill("dialog [name=blender]", "absent")
+            page.press("dialog [name=blender]", "Tab")
+            expect(page.locator("#toast")).to_contain_text("introuvable")
+            expect(page.locator("dialog [name=blender]")).to_have_value(config.BLENDER)
+            page.click("dialog [data-a=close] >> nth=0")
+            page.click(".objectRow >> nth=1 >> .asset")
+            expect(page.locator("h1")).to_have_text("Épée")
+            port = self.http.server_port
             self.http.shutdown()
             self.http.server_close()
+            page.fill("[name=description]", "Une épée courte")
             expect(page.locator("footer")).to_contain_text("ne répond pas")
+            self.http = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+            threading.Thread(target=self.http.serve_forever, daemon=True).start()
+            self.addCleanup(self.http.server_close)
+            self.addCleanup(self.http.shutdown)
+            expect(page.locator("#saveStatus")).to_have_text("Enregistré")
+            self.assertEqual(card(projects.assets_in(copy)[1])["description"], "Une épée courte")
+            self.assertEqual(errors, [])
             browser.close()
-        self.assertTrue((self.assets / "epee" / "refs" / "01.png").is_file())
-        self.assertFalse((self.assets / "coffre" / "refs").exists())
-        self.assertEqual(json.loads((self.assets / "coffre" / "request.json").read_text())["proposals"], 5)
 
 
 if __name__ == "__main__":

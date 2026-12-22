@@ -122,7 +122,7 @@ async function showModel(raw) {
 async function downloadModel(asset=data.asset) {
   let model
   try {
-    model = await modelBytes()
+    model = await modelBytes(asset)
   } catch (error) {
     console.error(error)
     notify('Impossible de charger le fichier GLB.')
@@ -130,7 +130,7 @@ async function downloadModel(asset=data.asset) {
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([model], { type: 'model/gltf-binary' }))
-  link.download = asset.slug + '.glb'
+  link.download = asset.name + '.glb'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
 }
@@ -166,8 +166,8 @@ function linkViews(){
  b.link(linked?a:null)
 }
 async function comparison(){
- const choices=data.assets.filter(a=>a.passes.length&&!a.group&&!a.trashed)
- const three=models&&pair.every(({asset})=>asset.run.model)
+ const choices=data.assets.filter(a=>a.passes?.length&&!a.group&&!a.trashed) // le serveur ne détaille que l’objet affiché
+ const three=DEMO&&models&&pair.every(({asset})=>asset.run.model)
  const sides=pair.map(({asset,pass},i)=>{
   const label=i?'B':'A'
   const assetPicker=listButton('object'+i,'Objet '+label,asset.slug,choices.map(a=>({value:a.slug,text:displayName(a),hint:project(a.project).name})),id=>{
@@ -179,13 +179,13 @@ async function comparison(){
   const p=asset.passes[pass-1]
   return `<section><div class="row"><b>${label}</b>${assetPicker}${passPicker}</div>
   <div class="model">${three?'<p>Chargement…</p>':pic('r'+pass,'',asset)}</div>
-  <div class="row measures"><span>v${safe(asset.version)} · ${safe(asset.run.agent)}</span><b>${percent(p.score)}</b><span>${integer(p.triangles)} triangles</span>
+  <div class="row measures"><span>v${safe(asset.version)} · ${safe(asset.run.agent??'Agent inconnu')}</span><b>${percent(p.score)}</b><span>${integer(p.triangles)} triangles</span>
   ${btn('sideMenu-'+i,'More','','border','Actions · '+label+' · '+asset.name+' · passe '+pass)}</div></section>`
  })
  const different=imageURL(pair[0].asset.thumb,pair[0].asset)!==imageURL(pair[1].asset.thumb,pair[1].asset)
- popup('Comparer deux résultats',`<div class="row compareTools">${toggle('models','Vue 3D',models)}${three?toggle('linked','Caméras liées',linked)+btn('recenter','Scan','','border','Recentrer'):''}</div>
+ popup('Comparer deux résultats',`<div class="row compareTools">${DEMO?toggle('models','Vue 3D',models):''}${three?toggle('linked','Caméras liées',linked)+btn('recenter','Scan','','border','Recentrer'):''}</div>
  <div class="pair">${sides.join('')}</div>
- <p>${different?'Références différentes. Compare les scores avec prudence. ':''}${three?'Démo · Même GLB des deux côtés. Passe aux rendus pour voir les différences.':models?'GLB indisponible · Comparaison des rendus.':'Comparaison des rendus de chaque passe.'}</p>`,'duo')
+ <p>${different?'Références différentes. Compare les scores avec prudence. ':''}${three?'Démo · Même GLB des deux côtés. Passe aux rendus pour voir les différences.':DEMO&&models?'GLB indisponible · Comparaison des rendus.':'Comparaison des rendus de chaque passe.'}</p>`,'duo')
  if(!three)return
  const targets=[...$$('.pair .model')]
  try{
@@ -239,9 +239,9 @@ const atelierActions={
    command('duplicate',{pass},asset)
    location.hash='pipeline'
  },
- sideRestart(i){
+ async sideRestart(i){
    const {asset,pass}=pair[i]
-   selectObject(asset.slug)
+   if(!await selectObject(asset.slug))return
    openPass(pass)
    restartForm()
  }

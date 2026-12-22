@@ -42,21 +42,19 @@ def machine() -> dict:
 
 def of(asset: Path) -> dict:
     """Ceux d'un objet, pour son prochain calcul."""
-    trellis = setting(asset, "TRELLIS")
-    return {
-        "model": setting(asset, "IMAGE_MODEL"),
-        "count": setting(asset, "PROPOSALS"),
-        "cut": setting(asset, "CUTOUT_MODEL"),
-        "gpu": " → ".join(setting(asset, "COLAB_GPUS")),
-        "texture": str(trellis["texture_size"]),
-        "faces": trellis["decimation_target"],
-        "quality": trellis["pipeline_type"],
-        "clay": str(setting(asset, "CLAY_SIZE")),
-        "iou": setting(asset, "VIEW_MIN_IOU"),
-        "agent": AGENTS[setting(asset, "AGENT")],
-        "agentModel": setting(asset, "AGENT_MODEL"),
-        "effort": setting(asset, "AGENT_EFFORT"),
-    }
+    return _form({name: setting(asset, name) for name in latest()})
+
+
+def used(asset: Path) -> dict:
+    """Ceux qui ont servi à ses résultats, quand on les connaît."""
+    return _form(card(asset)["used"])
+
+
+def _form(values: dict) -> dict:
+    """Les valeurs de config.py présentes dans `values`, sous leur nom et leur forme dans la page."""
+    flat = values | values.get("TRELLIS", {})
+    shapes = {"gpu": " → ".join, "texture": str, "clay": str, "agent": AGENTS.__getitem__}
+    return {key: shapes.get(key, lambda value: value)(flat[name]) for key, (name, _) in FIELDS.items() if name in flat}
 
 
 def latest() -> dict:

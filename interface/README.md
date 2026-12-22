@@ -2,7 +2,7 @@
 
 `demo.html`, à ouvrir directement dans un navigateur récent, montre toute l’interface avec des données simulées : rien n’y est lancé ni modifié. Le menu **Démo**, en bas à droite, saute d’une situation à l’autre.
 
-**La vraie page (`index.html`) n’est pas encore branchée.** Le serveur envoie déjà la nouvelle forme de données ; il reste à refaire `live.js`. La suite est dans `notes/plan_refonte_interface.md`, lots 2 à 6.
+`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : file et lancement par lot, variantes, imports, prompt direct, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 3 à 6. Les parties ci-dessous décrivent la démo complète.
 
 ## Les trois écrans
 
@@ -33,14 +33,14 @@ Les menus `⋯` des étapes 01 et 02 permettent d’**importer un héros** (une 
 | `generation.js` | création, description, références, choix du héros, variantes, imports et vérification des vues |
 | `controls.js` | listes, réglages, aides, limites d’abonnement, « Modifier et recommencer » |
 | `atelier.js` | Atelier, comparaison et modèle 3D |
-| `live.js` | l’ancien lien avec `server.py`, à refaire avec le nouveau serveur |
+| `live.js` | le lien avec `server.py` : même rôle que `demo.js` ; `LATER` liste les boutons cachés |
 | `style.css` | un thème par écran et la mise en page ; tiroir sous 900 px, téléphone sous 740 px |
 
-Un bouton `data-a="nom-argument"` appelle `ACTIONS.nom(argument, bouton)`. Tout ce qui change les données passe par `send(nom, contenu)`, avec la cible : projet, objet et numéro d’exécution. C’est ce que le serveur devra reprendre.
+Un bouton `data-a="nom-argument"` appelle `ACTIONS.nom(argument, bouton)`. Tout ce qui change les données passe par `send(nom, contenu)`, avec la cible : projet, objet et numéro d’exécution. Le serveur vérifie cette cible. `send` rend la raison d’un refus, une fois la page à jour : attendre sa réponse avant de se servir de `data.asset`.
 
 Tout texte venant des données passe par `safe()` avant d’entrer dans la page. `render()` redessine l’écran en gardant le focus, la saisie et les défilements.
 
-Tests : `uv run python -m unittest tests.test_interface`, dans un vrai Chrome.
+Tests, dans un vrai Chrome : `uv run python -m unittest tests.test_interface` pour la démo, `tests.test_serveur` pour la vraie page.
 
 ## Origine
 

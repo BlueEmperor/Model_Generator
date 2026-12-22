@@ -172,6 +172,7 @@ const EXAMPLE = {
     { time: '14:02:14', text: 'Héros 02 sélectionné', tool: 'Flow' },
     { time: '14:00:00', text: 'Création de huit idées', tool: 'Gemini' },
   ],
+  // `used` : mêmes champs, ceux qui ont servi aux résultats. Un champ absent n’est pas connu. La démo s’en passe.
   settings: {
     mode: 'ideas', // ideas pour Gemini ou direct pour le texte sans réécriture
     autoViews: false, // accepter les six vues conformes sans intervention

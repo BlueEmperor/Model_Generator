@@ -4,9 +4,9 @@ On part d'une idée en mots et on arrive à un modèle 3D propre.
 
 ## 0. Le lancement
 
-Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Ouvre **Nouvelle génération**, ajoute les objets et leurs références, puis clique sur **Continuer**. Sur Pipeline, vérifie le lot et les [réglages de chaque étape](interface/README.md) avant de cliquer sur **Lancer**.
+Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Clique sur **Nouvel objet** et donne-lui un titre. Dans **Héros 2D**, décris-le, ajoute des références si tu en as, vérifie les [réglages](interface/README.md), puis clique sur **Démarrer**. Les étapes suivantes s'enchaînent si leur **Auto** est actif. Un seul objet avance à la fois.
 
-Tes objets sont rangés dans des **projets** : un dossier où tu veux sur ton disque, avec tout le travail dedans. Chaque objet y garde sa description et ses réglages. *(Interface en refonte : la nouvelle page n'utilise pas encore les projets.)*
+Tes objets sont rangés dans des **projets** : un dossier où tu veux sur ton disque, avec tout le travail dedans. Chaque objet y garde sa description et ses réglages.
 
 Chaque fois que la pipeline a besoin de toi, la page passe en jaune et te pose la question.
 

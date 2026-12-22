@@ -8,19 +8,20 @@ from urllib.parse import quote
 
 import check
 import config
+import pipeline
 import projects
 import settings
 from state import card, hero_ready, load_json, title
-from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
+from steps import clay, pick_views, rebuild, trellis, views
 
 # Le fichier ou dossier qui dit qu'une étape a déjà été commencée.
 STARTED = ["request.json", "drive.json", "views", "rebuild"]
-# Les quatre étapes de la page : nom, tâches, étapes de la pipeline.
+# Les quatre étapes de la page, celles de pipeline.STEPS : nom, tâches.
 STEPS = [
-    ("Héros 2D", ["Idées", "Images Flow", "Choix du héros", "Détourage"], [ideas, heroes, pick, cutout]),
-    ("Brut 3D", ["Envoi du héros", "GPU Colab", "Accès à Drive", "TRELLIS.2", "Récupération du GLB"], [trellis]),
-    ("Vues de détail", ["Rendus argile", "Avant de l’objet", "Peinture Flow", "Choix des vues", "Grilles"], [clay, views, pick_views, grid]),
-    ("Reconstruction", ["Première passe", "Première critique", "Seconde critique", "Rapport de l’agent", "Contrôle final"], [rebuild]),
+    ("Héros 2D", ["Idées", "Images Flow", "Choix du héros", "Détourage"]),
+    ("Brut 3D", ["Envoi du héros", "GPU Colab", "Accès à Drive", "TRELLIS.2", "Récupération du GLB"]),
+    ("Vues de détail", ["Rendus argile", "Avant de l’objet", "Peinture Flow", "Choix des vues", "Grilles"]),
+    ("Reconstruction", ["Première passe", "Première critique", "Seconde critique", "Rapport de l’agent", "Contrôle final"]),
 ]
 
 
@@ -104,12 +105,12 @@ def _details(asset: Path, job, line: dict) -> dict:
         "critiques": [_critique(n, path) for n, path in critiques if path.is_file()],
         "report": report.read_text() if report.is_file() else None,
         "events": [{key: event[key] for key in ("time", "text", "tool", "level")} for event in job.events if asset.name in event["assets"]],
-        "settings": settings.of(asset),
+        "settings": settings.of(asset), "used": settings.used(asset),
     }
 
 
 def _unreadable(asset: Path, project: str, error: Exception) -> dict:
-    steps = [{"name": name, "tasks": tasks, "time": "", "summary": "", "status": "blocked", "finished": 0} for name, tasks, _ in STEPS]
+    steps = [{"name": name, "tasks": tasks, "time": "", "summary": "", "status": "blocked", "finished": 0} for name, tasks in STEPS]
     steps[0] |= {"status": "error", "message": f"Problème avec {asset} : {error}"}
     return {
         "slug": asset.name, "name": asset.name, "project": project, "folder": "", "parent": None, "group": False, "trashed": False,
@@ -151,10 +152,10 @@ def _result(asset: Path) -> dict:
 
 def live(asset: Path, job) -> tuple[int | None, str]:
     """L'étape de la page à faire maintenant, et son état : None et "done" si l'objet est terminé."""
-    number = next((n for n, (_, _, modules) in enumerate(STEPS) if not all(module.done(asset) for module in modules)), None)
+    number = pipeline.current(asset)
     if number is None:
         return None, "done"
-    if asset in job.assets:
+    if asset in job.active():
         if asset.name in job.failed:
             return number, "error"
         if job.running:
@@ -171,7 +172,7 @@ def _steps(asset: Path, job) -> list[dict]:
     current, status = live(asset, job)
     if status == "waiting" and not question:
         status = "running"
-    for number, (name, tasks, modules) in enumerate(STEPS):
+    for number, ((name, tasks), modules) in enumerate(zip(STEPS, pipeline.STEPS)):
         finished = len(list(takewhile(lambda module: module.done(asset), modules)))
         step = {"name": name, "tasks": tasks, "time": "", "summary": _summary(number, asset, passes)}
         if finished == len(modules):
@@ -238,9 +239,10 @@ def _heroes(asset: Path, request: dict, addresses: dict[str, str]) -> tuple[list
     titles = [idea["title"] for idea in load_json(asset / "ideas.json") or []]
     numbers = sorted(int(path.stem) for path in (asset / "proposals").glob("[0-9]*.png"))  # Flow peut en oublier
     count, last = request["proposals"], request["series"]
-    # Seule la dernière demande est gardée : la description des séries d'avant n'est plus connue.
+    joined = [{"name": file, "url": addresses[f"ref-{file}"]} for file in request.get("references", []) if f"ref-{file}" in addresses]
+    # Seule la dernière demande est gardée : la description et les références des séries d'avant ne sont plus connues.
     series = [
-        {"id": n, "mode": "ideas", "model": request["image_model"], "count": count, "description": request["subject"] if n == last else None, "references": []}
+        {"id": n, "mode": "ideas", "model": request["image_model"], "count": count} | ({"description": request["subject"], "references": joined} if n == last else {"description": None, "references": []})
         for n in range(1, last + 1)
     ]
     return series, [{"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": (n - 1) // count + 1} for n in numbers]

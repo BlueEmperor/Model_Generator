@@ -114,7 +114,7 @@ class Etape1(unittest.TestCase):
         [asset] = projects.create_assets(self.project, [{"name": "coffre"}], {})
         (asset / "hero_cut.png").touch()
         pipeline.prepare(asset)
-        self.assertTrue(all(step.done(asset) for step in pipeline.STEPS[:4]))
+        self.assertTrue(all(step.done(asset) for step in pipeline.STEPS[0]))
         with self.assertRaisesRegex(ValueError, "à la main"):
             pipeline.reset(asset, 0)
         self.assertTrue((asset / "hero_cut.png").exists())
