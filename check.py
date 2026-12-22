@@ -15,6 +15,7 @@ from services import blender
 from steps import grid, trellis
 
 SCRIPT = config.ROOT / "blender_scripts" / "check_rebuild.py"
+MEMORY = ["notes.md", "critique_1.md", "critique_2.md"]  # ce que l'agent écrit pour lui-même
 PANEL = 1000  # largeur d'un panneau de planche, en pixels
 CAPTION = 50
 
@@ -32,6 +33,9 @@ def check(asset: Path) -> Path:
     shutil.rmtree(partial, ignore_errors=True)
     partial.mkdir(parents=True)
     shutil.copyfile(build, partial / "build.py")
+    for name in MEMORY:  # l'état du travail à cette passe, pour pouvoir en repartir (steps/rebuild.py)
+        if (build.parent / name).is_file():
+            shutil.copyfile(build.parent / name, partial / name)
     blender.run(SCRIPT, build, trellis.raw_glb(asset), views / "cameras.json", asset / "hero.png", partial, config.CLAY_SIZE)
 
     measures = json.loads((partial / "measures.json").read_text())

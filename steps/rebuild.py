@@ -1,4 +1,7 @@
-"""Étape 4 : la reconstruction. Un agent reconstruit l'objet par script Blender : rebuild/model.glb."""
+"""Étape 4 : la reconstruction. Un agent reconstruit l'objet par script Blender : rebuild/model.glb.
+
+Repartir d'une passe, avec une demande facultative : uv run python -m steps.rebuild robot_guerrier 3 "Affine la lame"
+"""
 
 import json
 import shutil
@@ -19,6 +22,13 @@ Dossier de l'objet : {asset}
 Commande de contrôle : {python} {check} {asset}
 Blender, pour mesurer le brut : {blender} -b --factory-startup --python <script>
 Consignes du critique : {critique}"""
+RESTART = """
+
+Ce travail repart de la passe {number:03d} : tout ce qui l'a suivie a été retiré, des notes ou une critique peuvent donc manquer. S'il n'y a pas encore de passe plus récente, regarde ses images, situe-la dans la procédure, mets rebuild/notes.md à jour, puis continue à partir de là, critiques comprises. rebuild/build.py est parti de celui de cette passe ; s'il en diffère déjà, un agent précédent l'a modifié sans le contrôler."""
+GUIDANCE = """
+
+Demande de l'utilisateur, prioritaire sur tes choix et sur le héros. Recopie-la dans rebuild/notes.md, elle reste valable pour la suite :
+{message}"""
 
 
 def done(asset: Path) -> bool:
@@ -37,8 +47,45 @@ def run(assets: list[Path]) -> None:
             print(f"[RECONSTRUCTION] {asset.name} : {error}\nRelance la pipeline pour reprendre le travail commencé.")
 
 
-def _rebuild(asset: Path) -> None:
+def restart(asset: Path, number: int, message: str = "") -> None:
+    """Prépare un nouveau travail à partir d'une passe ; `run` le lance. Aucun agent ne doit travailler sur l'objet.
+
+    L'ancien travail part en entier dans archives/, que l'agent ne voit pas : la suite de la passe ne peut pas l'influencer.
+    """
     folder = asset / "rebuild"
+    passes = check.passes(asset)
+    kept = [p for p in passes if int(p.name) <= number]
+    if not kept or int(kept[-1].name) != number:
+        raise ValueError(f"{asset.name} : la passe {number:03d} n'existe pas.")
+    start = kept[-1]
+
+    fresh = asset / "rebuild.tmp"
+    shutil.rmtree(fresh, ignore_errors=True)
+    for source in kept:
+        shutil.copytree(source, fresh / "passes" / source.name)
+    shutil.copyfile(start / "build.py", fresh / "build.py")
+    # Les notes du moment ne décrivent la dernière passe que si elle a été livrée ; sinon elles parlent d'un essai abandonné.
+    memory = folder if start == passes[-1] and done(asset) else start
+    for name in check.MEMORY:
+        if (memory / name).is_file():
+            for place in (fresh, fresh / "passes" / start.name):
+                shutil.copyfile(memory / name, place / name)
+    message = message.strip()
+    (fresh / "reprise.md").write_text(RESTART.format(number=number) + (GUIDANCE.format(message=message) if message else ""))
+
+    archives = asset / "archives"
+    archives.mkdir(exist_ok=True)
+    n = 1
+    while (archives / f"rebuild_{n:02d}").exists():
+        n += 1
+    folder.rename(archives / f"rebuild_{n:02d}")
+    fresh.rename(folder)
+
+
+def _rebuild(asset: Path) -> None:
+    folder, fresh = asset / "rebuild", asset / "rebuild.tmp"
+    if fresh.is_dir() and not folder.exists():  # `restart` coupé juste avant sa dernière ligne
+        fresh.rename(folder)
     folder.mkdir(exist_ok=True)
     report = folder / "report.md"
     report.unlink(missing_ok=True)  # l'agent l'écrit en dernier : sa présence dit que le travail est fini
@@ -46,6 +93,9 @@ def _rebuild(asset: Path) -> None:
         name=asset.name, asset=asset, guide=GUIDES / "reconstruction.md", critique=GUIDES / "critique.md",
         python=sys.executable, check=config.ROOT / "check.py", blender=config.BLENDER,
     )
+    restarted = folder / "reprise.md"  # sur le disque : la demande survit à une interruption
+    if restarted.is_file():
+        prompt += restarted.read_text()
     code = run_agent(asset, prompt)
     if code != 0 or not report.is_file():
         raise RuntimeError(f"{config.AGENT} s'est arrêté avant la fin (code {code}).")
@@ -56,6 +106,7 @@ def _rebuild(asset: Path) -> None:
     final = check.check(asset)  # refait ici : le modèle livré est bien celui de build.py
     (final / "model.glb").copy(folder / "model.tmp")
     (folder / "model.tmp").replace(folder / "model.glb")
+    restarted.unlink(missing_ok=True)
     print(f"[RECONSTRUCTION] {asset.name} : {folder / 'model.glb'}\n{report.read_text()}")
 
 
@@ -75,3 +126,9 @@ def run_agent(asset: Path, prompt: str) -> int:
         [*config.AGENTS[config.AGENT], prompt], cwd=asset, readable=[blender, *readable],
         writable=[asset / "rebuild"], home=home, env=env,
     )
+
+
+if __name__ == "__main__":
+    target = config.ASSETS_DIR / sys.argv[1]
+    restart(target, int(sys.argv[2]), " ".join(sys.argv[3:]))
+    run([target])

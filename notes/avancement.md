@@ -10,8 +10,10 @@
 - Dans un dossier d'objet : `request.json` (réponses du lancement), `refs/`, `ideas.json`, `proposals/NN.png` (image de l'idée n° NN), `board.png`, `hero.png`, `hero_cut.png`, `trellis/`, `views/`, `rebuild/`. Un héros déposé à la main (`hero.png` ou `hero_cut.png`, sans `request.json`) saute les idées, les images et le choix. Pour rechoisir un héros : supprimer `hero.png` et relancer (voir aussi les points ouverts).
 - Dans `views/` : `clay_<vue>.png` et `cameras.json` (rotation appliquée au brut, cadrage de chaque vue), `attempts/<vue>_NN.png` (essais de Flow), `<vue>.png` (vue gardée), `grid/` (rendus et vues gradués). Vues : front, back, left, right, top, bottom ; left est le côté gauche de l'objet lui-même. Pour rechoisir une vue : supprimer `views/<vue>.png`. Pour corriger l'avant : supprimer `views/` et `rebuild/` (tout est refait, images Flow comprises).
 - Dans `rebuild/` : `build.py` (le script Blender écrit par l'agent), `notes.md`, `critique_1.md`, `critique_2.md`, `report.md` (écrit en dernier par l'agent : travail fini), `passes/NNN/` (un contrôle : modèle, rendus, planches, `measures.json`, copie de `build.py`), `model.glb` (le résultat). Un travail interrompu est repris au lancement suivant. Pour l'améliorer : supprimer `model.glb` et relancer ; pour repartir de zéro : supprimer `rebuild/`.
+- Repartir d'une passe, avec un message facultatif pour l'agent : `uv run python -m steps.rebuild <slug> <passe> "message"` (`restart` dans `steps/rebuild.py`), quand aucun agent ne travaille sur l'objet. L'ancien `rebuild/` part en entier dans `archives/rebuild_NN/`, jamais effacé automatiquement (environ 300 Mo pour 8 passes). La consigne de reprise attend dans `rebuild/reprise.md` jusqu'à la livraison.
 - L'agent de l'étape 4 suit `consignes/reconstruction.md` et se contrôle avec `check.py`. Il se choisit dans `config.py` (`AGENT`).
-- Tests hors ligne des étapes 1, 3 et 4 (la 4 lance le vrai Blender) : `uv run python -m unittest discover tests`.
+- Interface : `maquette/` (voir son README), complète mais simulée : pas encore branchée à la pipeline.
+- Tests hors ligne des étapes 1, 3 et 4 et de l'interface (la 4 lance le vrai Blender, l'interface le vrai Chrome) : `uv run python -m unittest discover tests`.
 - Les outils externes sont dans `services/`, tous les réglages dans `config.py`.
 
 ## Fait
@@ -27,6 +29,9 @@
 
 ## Points ouverts
 
+- Reprise d'une passe : testée sans vrai agent. Les passes faites avant le 2026-12-22 n'ont pas de copie de `notes.md` ni des critiques : en repartir (sauf de la dernière) fait recommencer les notes.
+- **Prochaine étape : brancher l'interface à la pipeline**, voir `notes/branchement_interface.md` (questions à poser d'abord, plan, pièges).
+- `check.py` rend à `config.CLAY_SIZE` et compare aux rendus argile existants : changer ce réglage entre les étapes 3 et 4 fausse les scores sans erreur (0,918 devient 0,226).
 - Si le héros change après l'étape 2, ou si un objet est recréé sous le même nom, `steps/trellis.py` reprend l'ancien `raw.glb` (dossier local `trellis/`, puis `outbox/<slug>` sur Drive, que le notebook saute aussi). Les étapes 3 et 4 gardent de même les anciennes vues et l'ancienne reconstruction. En attendant mieux, supprimer à la main `trellis/`, `outbox/<slug>`, `views/`, `rebuild/`, et `hero.png` si seul `hero_cut.png` avait été déposé ; piste : comparer le hash du héros dans `job.json`.
 - Étape 4 : le renouvellement des connexions de Codex et d'agy depuis le bac à sable n'a pas été vu. Si un agent se dit déconnecté, se reconnecter (`codex login`, ou la commande d'agy dans `notes/decisions.md`).
 - Les jobs `un_vaisseau_spatial_v01` et `v02`, sur le Drive mais absents de la V2, ont été traités par le notebook le 2026-12-21. Demander à l'utilisateur s'ils sont à lui.

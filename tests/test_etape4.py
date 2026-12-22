@@ -55,8 +55,10 @@ class Etape4(unittest.TestCase):
         Image.new("RGB", (64, 64), "white").save(self.asset / "hero.png")
 
         build.write_text(CUBE.format(x=0.05))
+        (self.asset / "rebuild" / "notes.md").write_text("notes")
         folder = check.check(self.asset)
         self.assertEqual(folder.name, "001")
+        self.assertEqual((folder / "notes.md").read_text(), "notes")
         measures = json.loads((folder / "measures.json").read_text())
         self.assertEqual(measures["triangles"], 12)
         self.assertEqual(measures["pieces_non_etanches"], {})
@@ -73,9 +75,10 @@ class Etape4(unittest.TestCase):
             check.check(self.asset)
         self.assertEqual([p.name for p in check.passes(self.asset)], ["001"])  # une passe ratée n'apparaît pas
 
-    def step(self, writes, code=0):
+    def step(self, writes, code=0, expected=""):
         def fake_agent(asset, prompt):
             self.assertIn(str(asset), prompt)
+            self.assertIn(expected, prompt)
             for name in writes:
                 (asset / "rebuild" / name).write_text("ok")
             return code
@@ -93,6 +96,44 @@ class Etape4(unittest.TestCase):
         self.assertFalse(self.step([]))  # arrêté sans rapport ; celui de l'essai précédent ne compte pas
         self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
 
+    def test_reprise(self):
+        """Repartir de la passe 2 sur 3 : rien de la suite ne reste visible, tout est archivé, la demande arrive à l'agent."""
+        rebuild_dir = self.asset / "rebuild"
+        for n in (1, 2, 3):
+            folder = rebuild_dir / "passes" / f"{n:03d}"
+            folder.mkdir(parents=True)
+            (folder / "build.py").write_text(f"passe {n}")
+        (rebuild_dir / "passes" / "002" / "notes.md").write_text("notes de la passe 2")
+        for name in ("build.py", "notes.md", "critique_1.md", "report.md", "model.glb", "essai.py"):
+            (rebuild_dir / name).write_text("fin")
+
+        for wrong in (0, 4):
+            with self.assertRaises(ValueError):
+                rebuild.restart(self.asset, wrong)
+        self.assertTrue(rebuild.done(self.asset))  # un mauvais numéro ne touche à rien
+
+        rebuild.restart(self.asset, 2, " Affine la lame ")
+        self.assertEqual([p.name for p in check.passes(self.asset)], ["001", "002"])
+        self.assertEqual({p.name for p in rebuild_dir.iterdir()}, {"passes", "build.py", "notes.md", "reprise.md"})
+        self.assertEqual((rebuild_dir / "build.py").read_text(), "passe 2")
+        self.assertEqual((rebuild_dir / "notes.md").read_text(), "notes de la passe 2")
+        archive = self.asset / "archives" / "rebuild_01"
+        self.assertEqual((archive / "model.glb").read_text(), "fin")
+        self.assertTrue((archive / "passes" / "003").is_dir())
+
+        for part in ("passe 002", "Affine la lame"):
+            self.assertFalse(self.step(["notes.md"], expected=part))  # interrompu : la demande reste pour le lancement suivant
+        rebuild.restart(self.asset, 2, "Affine la lame")  # recommencer : rien de l'essai abandonné ne reste
+        self.assertEqual((rebuild_dir / "notes.md").read_text(), "notes de la passe 2")
+        rebuild_dir.rename(self.asset / "rebuild.tmp")  # comme si `restart` avait été coupé avant sa dernière ligne
+        self.assertTrue(self.step(["report.md"], expected="Affine la lame"))
+        self.assertFalse((rebuild_dir / "reprise.md").exists())
+
+        rebuild.restart(self.asset, 2)  # dernière passe : les notes du moment sont gardées, la première archive aussi
+        self.assertEqual((archive / "model.glb").read_text(), "fin")
+        self.assertTrue((self.asset / "archives" / "rebuild_03" / "model.glb").is_file())
+        self.assertNotIn("Demande de l'utilisateur", (rebuild_dir / "reprise.md").read_text())
+
     def test_vues_manquantes(self):
         with patch.object(rebuild, "run_agent") as agent:
             rebuild.run([self.asset])
@@ -101,11 +142,12 @@ class Etape4(unittest.TestCase):
     def test_bac_a_sable(self):
         """L'agent lit les consignes et ses références, rien d'autre, et n'écrit que dans rebuild/."""
         (self.asset / "proposals").mkdir()
+        (self.asset / "archives").mkdir()
         neighbour = self.asset.with_name("autre_objet")
         neighbour.mkdir()
         script = f"""
             test -r {rebuild.GUIDES}/reconstruction.md && test -r hero_cut.png || exit 1
-            for hidden in proposals {neighbour} {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
+            for hidden in proposals archives {neighbour} {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
                 test -e $hidden && exit 2
             done
             for forbidden in hero_cut.png {config.ROOT}/config.py {config.ROOT}/nouveau; do
