@@ -2,3 +2,4 @@ assets/
 __pycache__/
 .venv/
 reglages.json
+projets.json

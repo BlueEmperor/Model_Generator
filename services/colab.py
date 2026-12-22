@@ -44,8 +44,8 @@ def _release() -> None:
         _colab("stop", "-s", SESSION, capture_output=True, start_new_session=True)
 
 
-def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str, variables: dict) -> None:
-    """Loue un GPU, monte Drive, envoie `uploads` {local: distant}, exécute le notebook, puis rend la VM.
+def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str, variables: dict, gpus: list[str]) -> None:
+    """Loue un des `gpus`, par ordre de préférence, monte Drive, envoie `uploads` {local: distant}, exécute le notebook, puis rend la VM.
 
     `variables` : variables Python définies avant la première cellule.
     `drive_check` : un dossier qui doit exister sur le Drive monté (sinon mauvais compte Google).
@@ -59,7 +59,7 @@ def run_notebook(notebook: Path, uploads: dict[Path, str], drive_check: str, var
 
     try:
         link.task(1)
-        _new_gpu_session()
+        _new_gpu_session(gpus)
         link.task(2)
         for _ in range(3):  # un clic trop tôt ou un mauvais compte Google se corrige sans rendre le GPU
             _mount_drive()
@@ -109,10 +109,10 @@ def _mount_drive() -> None:
         process.wait()
 
 
-def _new_gpu_session() -> None:
+def _new_gpu_session(gpus: list[str]) -> None:
     """Demande chaque GPU à tour de rôle jusqu'à en obtenir un."""
     _release()  # VM restée d'une exécution interrompue
-    gpus = list(config.COLAB_GPUS)
+    gpus = list(gpus)
     # Une seule demande à la fois : sinon le CLI insiste plus d'une minute sur le même GPU avant de répondre non.
     env = os.environ | {"COLAB_CLI_ASSIGN_RETRIES": "0", "COLAB_CLI_REQUEST_TIMEOUT": str(REQUEST_MAX_WAIT_S)}
     deadline = time.monotonic() + config.GPU_MAX_WAIT_S

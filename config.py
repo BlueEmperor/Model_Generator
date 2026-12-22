@@ -1,11 +1,12 @@
-"""Tous les réglages de la pipeline, à un seul endroit."""
+"""Tous les réglages de la pipeline, à un seul endroit. Chaque objet a sa copie de ceux de ses étapes : les lire avec state.setting."""
 
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-ASSETS_DIR = ROOT / "assets"  # un dossier par objet : son contenu est l'état de la pipeline
-OUTPUT_DIR = None  # dossier qui reçoit une copie de chaque modèle livré, <objet>.glb
+PROJECTS_DIR = Path.home() / "Documents" / "Projets_3D"  # où naissent les nouveaux projets
+PROJECTS_FILE = ROOT / "projets.json"  # les projets connus de cette machine, écrit par projects.py
+ASSETS_DIR = ROOT / "assets"  # les objets d'avant les projets, seulement lus par migrate.py
 PORT = 8765  # de l'interface, sur cette machine seulement
 
 # --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---
@@ -14,7 +15,7 @@ CHROME = "google-chrome"
 CHROME_PORT = 9222
 CHROME_PROFILE = Path.home() / ".chrome-flow-profile"  # connecté au compte Google
 IMAGE_MODELS = ["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite"]  # libellés de Flow, du meilleur au moins bon : si le quota est épuisé, le suivant sert de repli
-IMAGE_MODEL = IMAGE_MODELS[0]  # celui des nouveaux objets
+IMAGE_MODEL = IMAGE_MODELS[0]
 PROPOSALS = 4  # images par objet, par défaut
 CUTOUT_MODEL = "birefnet-general-lite"  # la version complète dépasse les 8 Go de la carte graphique
 
@@ -84,7 +85,7 @@ AGY_LOGIN = Path.home() / ".local" / "share" / "model_generator" / "agy"  # conn
 AGY_LOGIN_FILES = ["antigravity-unified-session", "antigravity-cli/antigravity-oauth-token-unified"]  # sans le reste du dossier : agy y garderait l'historique des objets précédents
 CLAUDE_LOGIN = Path.home() / ".claude" / ".credentials.json"
 
-# --- Réglages faits dans l'interface (settings.py) : ils remplacent les valeurs ci-dessus ---
+# --- Écrit par settings.py : réglages de la machine et dernières valeurs utilisées, ils remplacent les valeurs ci-dessus ---
 SETTINGS_FILE = ROOT / "reglages.json"
 if SETTINGS_FILE.is_file():
     globals().update(json.loads(SETTINGS_FILE.read_text()))

@@ -3,7 +3,7 @@
 Model_Generator_V2 = réécriture propre de ../Model_Generator (abandonné car trop de code mort, doc trop longue, valeurs incohérentes). Objectif actuel (2026-12-21) : un seul programme Python, piloté depuis une page web locale, qui enchaîne toute la pipeline (voir PIPELINE_EXPLIQUE.md).
 
 Décisions :
-- Colab lancé par le CLI officiel `google-colab-cli` (uvx, `colab new/drivemount/exec/sessions/stop`), comme l'ancien `flow_3d/colab_gpu.py`. Transfert hero/raw.glb via Drive + rclone (remote `gdrive:`), contrat inbox/<slug>/job.json → outbox/<slug>/trellis2_<res>/.
+- Colab lancé par le CLI officiel `google-colab-cli` (uvx, `colab new/drivemount/exec/sessions/stop`), comme l'ancien `flow_3d/colab_gpu.py`. Transfert hero/raw.glb via Drive + rclone (remote `gdrive:`), contrat inbox/<clé>/job.json → outbox/<clé>/trellis2_<res>/, avec une clé unique par calcul (voir `_key` dans `steps/trellis.py`).
 - Images : Chrome dédié piloté par CDP + Playwright sur Google Flow (agent Flow, Nano Banana 3). Ça marche ; détails : `git show 9cc0dd4:notes/flow_client.md`.
 - Étape 4 (reconstruction Blender) : agent par défaut = Codex CLI, modèle « Astra 6.3 », effort élevé. Doit rester interchangeable (claude, agy...).
 - Exécution étape par étape pour tous les objets (tous les héros, puis une seule session Colab pour tous, etc.), pas objet par objet.
@@ -22,5 +22,10 @@ Décisions :
 - La V1 (../Model_Generator) ne sert de référence que pour les prompts Flow et la procédure de reconstruction 3D. Rien d'autre, surtout pas son architecture.
 - Machine : Blender 5.3 (~/.local/bin/blender), RTX 2070 Max-Q 8 Go, Python 3.14, uv, agy, codex, claude installés.
 
+- Projets (choix de l'utilisateur, 2026-12-22) : hors du dépôt, par défaut dans `~/Documents/Projets_3D`. Dossier d'objet lisible et fixe, `<premier titre>-<6 caractères>`. Les dernières valeurs utilisées valent pour tous les projets. Déplacer un projet : à la main puis « Ouvrir » ; le bouton de la page viendra au lot 5.
+- Copie du `.glb` livré : dossier choisi par projet, `<titre> <fin de l'identifiant>.glb`, pour que deux titres identiques ne s'écrasent pas.
+- Un projet copié garde les identifiants de l'original : à l'ouverture, il faut dire s'il le remplace ou s'il devient un projet à part.
+- Migration : l'ancien nom est gardé dans `objet.json` (`origin`), mais aucun résultat resté sur Drive n'est rattaché par son nom.
+
 Pourquoi : l'utilisateur veut un code lisible, une étape = un fichier, chaque valeur définie à un seul endroit.
-En pratique : pas de couches ni d'options non demandées ; l'état de la pipeline = les fichiers présents dans assets/<slug>/.
+En pratique : pas de couches ni d'options non demandées ; l'état de la pipeline = les fichiers présents dans le dossier de l'objet.

@@ -114,8 +114,7 @@ def open_edges(mesh: bpy.types.Mesh) -> int:
 
 
 def render(name: str) -> None:
-    scene.render.filepath = str(folder / f"{name}.png")
-    bpy.ops.render.render(write_still=True)
+    setup.render(scene, folder / f"{name}.png")
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)

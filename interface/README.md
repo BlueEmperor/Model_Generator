@@ -2,7 +2,7 @@
 
 `demo.html`, à ouvrir directement dans un navigateur récent, montre toute l’interface avec des données simulées : rien n’y est lancé ni modifié. Le menu **Démo**, en bas à droite, saute d’une situation à l’autre.
 
-**La vraie page (`index.html`) n’est pas encore branchée.** Le serveur actuel envoie l’ancienne forme de données. La suite est dans `notes/plan_refonte_interface.md`, lots 1 à 6.
+**La vraie page (`index.html`) n’est pas encore branchée.** Le serveur envoie déjà la nouvelle forme de données ; il reste à refaire `live.js`. La suite est dans `notes/plan_refonte_interface.md`, lots 2 à 6.
 
 ## Les trois écrans
 

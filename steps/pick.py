@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 import link
-from state import hero_ready, load_json, save_json, save_png
+from state import card, hero_ready, load_json, save_json, save_png, title
 from steps import heroes, ideas
 
 
@@ -26,7 +26,7 @@ def _choose(asset: Path) -> bool:
     """False si une nouvelle série est demandée. Les images des séries précédentes restent proposées."""
     numbers = {int(path.stem) for path in (asset / "proposals").glob("*.png")}
     if not numbers:
-        raise RuntimeError(f"{asset.name} : Flow n'a rendu aucune image, relance l'étape pour réessayer.")
+        raise RuntimeError(f"{title(asset)} : Flow n'a rendu aucune image, relance l'étape pour réessayer.")
     while True:
         answer = link.ask("hero", asset)
         if answer.get("number") in numbers:
@@ -47,6 +47,7 @@ def keep(asset: Path, number: int) -> None:
 def new_series(asset: Path, subject: str) -> None:
     request = load_json(asset / "request.json")
     request["series"] += 1
+    request["references"] = [reference["file"] for reference in card(asset)["references"]]  # celles du moment
     request["subject"] = subject.strip() or request["subject"]
     request.pop("chosen", None)  # choix précédent, si le héros est à rechoisir
     save_json(request, asset / "request.json")

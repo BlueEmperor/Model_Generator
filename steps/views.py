@@ -1,12 +1,11 @@
 """Étape 3b : la repeinte. Flow repeint chaque rendu argile avec le héros en référence : views/attempts/<vue>_NN.png."""
 
-import json
 from pathlib import Path
 
 import config
 import link
 from services import flow
-from state import save_png
+from state import card, load_json, save_png, setting, title
 from steps import clay
 
 CAMERAS = {
@@ -60,10 +59,9 @@ def paint(todo: dict[Path, list[str]]) -> None:
     with flow.open_page() as page:
         for asset, views in todo.items():
             link.event("Flow", f"{len(views)} vue(s) demandée(s)", asset)
-            request_file = asset / "request.json"  # absent si le héros a été déposé à la main
-            request = json.loads(request_file.read_text()) if request_file.is_file() else {}
-            wanted = request.get("image_model", config.IMAGE_MODEL)
-            subject = request.get("subject", asset.name.replace("_", " "))
+            request = load_json(asset / "request.json")  # absent si le héros a été déposé à la main
+            wanted = request.get("image_model") or setting(asset, "IMAGE_MODEL")
+            subject = request.get("subject") or card(asset).get("description") or title(asset)
             (asset / "views" / "attempts").mkdir(exist_ok=True)
             for n, image in flow.generate(
                 page,

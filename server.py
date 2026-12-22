@@ -24,10 +24,11 @@ from PIL import Image
 import check
 import config
 import pipeline
+import projects
 import settings
 from services import limits
-from snapshot import assets, media, snapshot
-from state import hero_ready
+from snapshot import live, media, snapshot
+from state import card, hero_ready
 from steps import pick, rebuild
 
 PIPELINE = [sys.executable, "-m", "pipeline"]
@@ -76,6 +77,11 @@ class Job:
                 case "step":
                     self.working = [a for a in self.assets if a.name in message["assets"]]
                     self.step, self.task = message["name"], 0
+                    try:
+                        for asset in self.working:
+                            settings.started(asset, self.step)
+                    except (OSError, ValueError, KeyError) as error:  # le travail continue, et ce fil doit l'écouter
+                        self.record("Pipeline", f"Réglages utilisés non enregistrés : {error}", level="warning")
                 case "task":
                     self.task = message["number"]
                 case "question":
@@ -86,7 +92,8 @@ class Job:
         self.question, self.ended, self.running = None, time.time(), False
 
     def record(self, tool: str, text: str, asset: str | None = None, level: str | None = None) -> None:
-        self.events.appendleft({"time": time.strftime("%H:%M:%S"), "tool": tool, "text": text, "asset": asset, "level": level, "run": self.run})
+        about = [asset] if asset else [a.name for a in self.assets]
+        self.events.appendleft({"time": time.strftime("%H:%M:%S"), "tool": tool, "text": text, "assets": about, "level": level, "run": self.run})
 
     def asks(self, asset: Path, name: str | None = None) -> bool:
         question = self.question  # le fil qui écoute la pipeline peut la retirer entre deux lignes
@@ -118,51 +125,51 @@ job = Job()
 lock = threading.Lock()  # un ordre à la fois
 
 
-def find(slug: str) -> Path:
-    for asset in assets():
-        if asset.name == slug:
-            return asset
-    raise ValueError("Cet objet n'existe pas.")
-
-
 def act(name: str, content: dict) -> dict:
-    """Exécute un ordre de la page. ValueError : refusé, avec la raison à afficher."""
-    if name == "settings":
-        settings.write(content)
-        return {}
-    if name == "launch":
-        _idle()
-        settings.write(content)
-        created = pipeline.create(content["objects"])
-        job.start(created)
+    """Exécute un ordre de la page, décrit dans `replies` de interface/demo.js. ValueError : refusé, avec la raison à afficher."""
+    if name == "machine":
+        settings.write_machine(content["changes"])
+    elif name == "select":
+        projects.select(content["project"], content.get("asset"))
+    elif name == "open":
+        if content.get("copy"):  # le projet d'origine va changer de dossier ou de nom
+            _idle()
+        return projects.open_folder(content["path"], content.get("copy"))
+    elif name == "project" and "name" in content:
+        return {"project": projects.create(content["name"])}
+    elif name == "project":
+        _change_project(_root(content), content)
+    elif name == "create":
+        created = projects.create_assets(_root(content), content["objects"], settings.latest())
+        projects.select(content["project"], created[0].name)
         return {"asset": created[0].name}
-
-    asset = find(content["asset"])
-    if name == "stop":
-        job.stop()
-    elif name == "resume":
-        _idle()
-        job.start(job.assets if asset in job.assets else [asset])
-    elif name == "rerun":
-        _idle()
-        if content["step"] not in range(len(pipeline.PRODUCTS)):
-            raise ValueError("Cette étape n'existe pas.")
-        pipeline.reset(asset, content["step"])
-        job.start([asset])
-    elif name == "restart":
-        if content["pass"] not in [int(path.name) for path in check.passes(asset)]:
-            raise ValueError("Cette passe n'existe pas.")
-        others = [a for a in job.assets if a != asset] if job.running else []
-        job.stop()
-        rebuild.restart(asset, content["pass"], content["message"])
-        job.start([asset, *others])
-    elif name in ("hero", "series") and not job.asks(asset, "hero"):
-        _change_hero(asset, name, content)
-    elif name in ("hero", "series", "drive", "front", "views"):
-        job.answer("hero" if name == "series" else name, asset, content)
+    elif name in ASSET_ACTIONS:
+        asset = projects.find(content["asset"])
+        # La page montrait peut-être un état dépassé, ou un autre projet.
+        if content.get("project") not in (None, projects.project_of(asset)) or content.get("run") not in (None, card(asset)["run"]):
+            raise ValueError("Cette exécution a changé. Vérifie l'objet, puis recommence.")
+        ASSET_ACTIONS[name](asset, content)
     else:
         raise ValueError("Ordre inconnu.")
     return {}
+
+
+def _root(content: dict) -> Path:
+    if root := projects.roots().get(content["project"]):
+        return root
+    raise ValueError("Ce projet est introuvable. S'il a changé de place, ouvre son nouveau dossier.")
+
+
+def _change_project(root: Path, content: dict) -> None:
+    if Path(content.get("path", root)).expanduser() != root:
+        raise ValueError("Pour déplacer un projet, déplace son dossier toi-même, puis ouvre-le à sa nouvelle place.")
+    if "output" in content:
+        output = settings.folder(content["output"]) if content["output"].strip() else ""
+        if output:  # maintenant plutôt qu'après des heures de reconstruction
+            place = next(path for path in (Path(output), *Path(output).parents) if path.exists())
+            if not place.is_dir() or not os.access(place, os.W_OK):
+                raise ValueError(f"Impossible d'écrire dans « {place} ».")
+        projects.update_project(root, output=output)
 
 
 def _idle() -> None:
@@ -170,20 +177,108 @@ def _idle() -> None:
         raise ValueError("Un travail est en cours : arrête-le d'abord.")
 
 
-def _change_hero(asset: Path, name: str, content: dict) -> None:
-    """Le héros était déjà choisi : tout ce qui en dépend est archivé, puis refait."""
+def _launch(assets: list[Path]) -> None:
+    for asset in assets:
+        pipeline.prepare(asset)
+    for asset in assets:
+        projects.update(asset, run=card(asset)["run"] + 1)
+    job.start(assets)
+
+
+def _start(asset: Path, content: dict) -> None:
+    _idle()
+    if live(asset, job) != (content["step"], "ready"):
+        raise ValueError("Cette étape n'est pas prête à démarrer.")
+    _launch([asset])
+
+
+def _resume(asset: Path, _content: dict) -> None:
+    _idle()
+    _launch([asset])
+
+
+def _stop(asset: Path, _content: dict) -> None:
+    if job.running and asset not in job.assets:  # la page montrait un calcul déjà fini
+        raise ValueError("Cet objet n'est pas en cours de calcul.")
+    job.stop()
+
+
+def _rerun(asset: Path, content: dict) -> None:
+    _idle()
+    if content["step"] not in range(len(pipeline.PRODUCTS)):
+        raise ValueError("Cette étape n'existe pas.")
+    pipeline.check_reset(asset, content["step"])  # avant d'enregistrer les réglages
+    settings.write(asset, content.get("settings", {}))
+    _reset(asset, content["step"])
+    _launch([asset])
+
+
+def _reset(asset: Path, step: int, also: tuple[str, ...] = ()) -> None:
+    pipeline.reset(asset, step, also)
+    projects.update(asset, version=card(asset)["version"] + 1)
+
+
+def _restart(asset: Path, content: dict) -> None:
+    if content["pass"] not in [int(path.name) for path in check.passes(asset)]:
+        raise ValueError("Cette passe n'existe pas.")
+    others = [a for a in job.assets if a != asset] if job.running else []
+    job.stop()
+    rebuild.restart(asset, content["pass"], content["message"])
+    projects.update(asset, version=card(asset)["version"] + 1)
+    _launch([asset, *others])
+
+
+def _hero(asset: Path, content: dict) -> None:
+    if job.asks(asset, "hero"):
+        job.answer("hero", asset, {"number": content["number"]})
+        return
+    _idle()
+    if f"p{content['number']}" not in media(asset):
+        raise ValueError("Cette proposition n'existe pas.")
+    _forget_hero(asset)
+    pick.keep(asset, content["number"])
+    _launch([asset])
+
+
+def _series(asset: Path, content: dict) -> None:
+    description = content["description"].strip() or card(asset)["description"]
+    if job.asks(asset, "hero"):
+        projects.update(asset, description=description)
+        job.answer("hero", asset, {"subject": description})
+        return
     _idle()
     if not (asset / "request.json").is_file():
-        raise ValueError("Ce héros a été déposé à la main : il n'y a pas de propositions.")
-    if name == "hero" and f"p{content['number']}" not in media(asset):
-        raise ValueError("Cette proposition n'existe pas.")
+        raise ValueError("Cet objet n'a pas encore de proposition.")
+    _forget_hero(asset)
+    projects.update(asset, description=description)
+    pick.new_series(asset, description)
+    _launch([asset])
+
+
+def _forget_hero(asset: Path) -> None:
+    """Le héros était déjà choisi : tout ce qui en dépend est archivé, puis refait."""
     if hero_ready(asset):
-        pipeline.reset(asset, 1, also=("hero_cut.png", "hero.png"))
-    if name == "hero":
-        pick.keep(asset, content["number"])
-    else:
-        pick.new_series(asset, content["subject"])
-    job.start([asset])
+        _reset(asset, 1, also=("hero_cut.png", "hero.png"))
+
+
+ASSET_ACTIONS = {
+    "edit": lambda asset, content: projects.edit(asset, content["changes"]),
+    "settings": lambda asset, content: settings.write(asset, content["changes"]),
+    "auto": lambda asset, content: _auto(asset, content["step"], content["enabled"]),
+    "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart,
+    "stop": _stop,
+    "hero": _hero, "series": _series,
+    "drive": lambda asset, content: job.answer("drive", asset, content),
+    "front": lambda asset, content: job.answer("front", asset, content),
+    "views": lambda asset, content: job.answer("views", asset, content),
+}
+
+
+def _auto(asset: Path, step: int, enabled: bool) -> None:
+    """Enregistré seulement : la pipeline s'arrêtera aux étapes sans Auto à partir du lot 2 de la refonte."""
+    if step not in (1, 2, 3) or not isinstance(enabled, bool):
+        raise ValueError("Cette étape n'a pas de démarrage automatique.")
+    projects.update(asset, auto=[enabled if n == step else on for n, on in enumerate(card(asset)["auto"])])
 
 
 @lru_cache(maxsize=300)
@@ -207,15 +302,16 @@ class Handler(SimpleHTTPRequestHandler):
         parts = [unquote(part) for part in url.path.strip("/").split("/")]
         try:
             if parts == ["data"]:
-                self._json(snapshot(parse_qs(url.query).get("asset", [""])[0], job))
+                query = parse_qs(url.query)
+                self._json(snapshot(query.get("project", [""])[0], query.get("asset", [""])[0], job))
             elif parts == ["limits"]:
                 label = parse_qs(url.query)["agent"][0]
                 self._json(limits.read({name: key for key, name in settings.AGENTS.items()}[label]))
             elif parts[0] == "files" and len(parts) == 3:
-                path = media(find(parts[1]))[parts[2]]
+                path = media(projects.find(parts[1]))[parts[2]]
                 self._send(200, "image/webp", picture(path, path.stat().st_mtime_ns), "max-age=31536000, immutable")
             elif parts[0] == "model" and len(parts) == 2:
-                self._file(find(parts[1]) / "rebuild" / "model.glb")
+                self._file(projects.find(parts[1]) / "rebuild" / "model.glb")
             else:
                 super().do_GET()
         except (KeyError, ValueError, FileNotFoundError):

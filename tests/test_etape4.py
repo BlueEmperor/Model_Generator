@@ -1,6 +1,8 @@
 """Étape 4 sans agent ; le contrôle et le bac à sable utilisent les vrais Blender et bwrap : uv run python -m unittest discover tests"""
 
 import json
+import re
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,8 +36,10 @@ class Etape4(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.asset = Path(folder.name) / "cube"
+        self.root = Path(folder.name) / "Mes objets d'été {v2}"  # accolades, espaces, accents et apostrophe : le contrôle et le bac à sable doivent suivre
+        self.asset = self.root / "objets" / "cube-1a2b3c"
         (self.asset / "rebuild").mkdir(parents=True)
+        (self.asset / "objet.json").write_text(json.dumps({"title": "Cube / à l'échelle", "used": {"AGENT": "codex"}}))
         Image.new("RGBA", (64, 64), "red").save(self.asset / "hero_cut.png")
         for target in (patch("builtins.print"), patch.object(config, "CLAY_SIZE", 256)):
             target.start()
@@ -79,7 +83,9 @@ class Etape4(unittest.TestCase):
 
     def step(self, writes, code=0, expected=""):
         def fake_agent(asset, prompt):
-            self.assertIn(str(asset), prompt)
+            command = re.search("Commande de contrôle : (.*)", prompt)[1]
+            self.assertEqual(shlex.split(command)[1:], [str(config.ROOT / "check.py"), str(asset)])
+            self.assertIn("« Cube / à l'échelle »", prompt)
             self.assertIn(expected, prompt)
             for name in writes:
                 (asset / "rebuild" / name).write_text("ok")
@@ -97,11 +103,12 @@ class Etape4(unittest.TestCase):
         self.assertFalse(self.step(["report.md"], code=1))  # quota épuisé
         self.assertFalse(self.step([]))  # arrêté sans rapport ; celui de l'essai précédent ne compte pas
         output = self.asset.with_name("sortie")
-        with patch.object(config, "OUTPUT_DIR", str(output)):
-            self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
-            self.assertEqual((output / "cube.glb").read_text(), "modèle")
-        with patch.object(config, "OUTPUT_DIR", str(self.asset / "hero_cut.png")):  # impossible à créer : le modèle est livré quand même
-            self.assertTrue(self.step(["report.md"]))
+        project = self.root / "projet.json"
+        project.write_text(json.dumps({"output": str(output)}))
+        self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
+        self.assertEqual([p.name for p in output.iterdir()], ["Cube - à l'échelle 1a2b3c.glb"])
+        project.write_text(json.dumps({"output": str(self.asset / "hero_cut.png")}))  # impossible à créer : le modèle est livré quand même
+        self.assertTrue(self.step(["report.md"]))
 
     def test_reprise(self):
         """Repartir de la passe 2 sur 3 : rien de la suite ne reste visible, tout est archivé, la demande arrive à l'agent."""
@@ -128,6 +135,7 @@ class Etape4(unittest.TestCase):
         self.assertEqual((archive / "model.glb").read_text(), "fin")
         self.assertTrue((archive / "passes" / "003").is_dir())
 
+        self.assertEqual(json.loads((archive / "reglages.json").read_text()), {"AGENT": "codex"})
         for part in ("passe 002", "Affine la lame"):
             self.assertFalse(self.step(["notes.md"], expected=part))  # interrompu : la demande reste pour le lancement suivant
         rebuild.restart(self.asset, 2, "Affine la lame")  # recommencer : rien de l'essai abandonné ne reste
@@ -152,10 +160,11 @@ class Etape4(unittest.TestCase):
         (self.asset / "archives").mkdir()
         neighbour = self.asset.with_name("autre_objet")
         neighbour.mkdir()
+        (self.root / "projet.json").write_text("{}")
         script = f"""
             test -r {rebuild.GUIDES}/reconstruction.md && test -r hero_cut.png || exit 1
-            for hidden in proposals archives {neighbour} {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
-                test -e $hidden && exit 2
+            for hidden in proposals archives objet.json ../../projet.json "{neighbour}" {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
+                test -e "$hidden" && exit 2
             done
             for forbidden in hero_cut.png {config.ROOT}/config.py {config.ROOT}/nouveau; do
                 touch $forbidden 2> /dev/null && exit 3

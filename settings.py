@@ -1,10 +1,14 @@
-"""Les réglages modifiables dans la page : leur nom et leur forme là-bas, leur équivalent dans config.py."""
+"""Les réglages modifiables dans la page : leur nom et leur forme là-bas, leur équivalent dans config.py.
+
+Ceux de la machine sont partagés. Ceux des étapes appartiennent à chaque objet, qui part des dernières valeurs utilisées.
+"""
 
 import shutil
 from pathlib import Path
 
 import config
-from state import load_json, save_json
+import projects
+from state import card, load_json, save_json, setting
 
 AGENTS = {"codex": "ChatGPT", "claude": "Claude", "agy": "Gemini"}
 GPUS = ("L4", "A100")
@@ -12,21 +16,20 @@ QUALITIES = ("512", "1024_cascade", "1536_cascade")
 PIXELS = (1024, 2048, 4096)
 
 
-def read() -> dict:
+# Ce que chaque étape de la pipeline utilise, donc ce qu'on retient à son départ.
+USED = {
+    "ideas": ["IMAGE_MODEL", "PROPOSALS"],
+    "cutout": ["CUTOUT_MODEL"],
+    "trellis": ["COLAB_GPUS", "TRELLIS"],
+    "clay": ["CLAY_SIZE"],
+    "views": ["IMAGE_MODEL"],
+    "pick_views": ["VIEW_MIN_IOU"],
+    "rebuild": ["AGENT", "AGENT_MODEL", "AGENT_EFFORT"],
+}
+
+
+def machine() -> dict:
     return {
-        "output": config.OUTPUT_DIR or "",
-        "model": config.IMAGE_MODEL,
-        "count": config.PROPOSALS,
-        "cut": config.CUTOUT_MODEL,
-        "gpu": " → ".join(config.COLAB_GPUS),
-        "texture": str(config.TRELLIS["texture_size"]),
-        "faces": config.TRELLIS["decimation_target"],
-        "quality": config.TRELLIS["pipeline_type"],
-        "clay": str(config.CLAY_SIZE),
-        "iou": config.VIEW_MIN_IOU,
-        "agent": AGENTS[config.AGENT],
-        "agentModel": config.AGENT_MODEL,
-        "effort": config.AGENT_EFFORT,
         "blender": config.BLENDER,
         "agy": config.AGY,
         "chrome": config.CHROME,
@@ -37,11 +40,66 @@ def read() -> dict:
     }
 
 
-def write(form: dict) -> None:
-    """Enregistre ce qui a changé. ValueError si une valeur est refusée : rien n'est alors enregistré."""
-    before = read()
-    values, trellis = {}, dict(config.TRELLIS)
-    for key in before.keys() & form.keys():
+def of(asset: Path) -> dict:
+    """Ceux d'un objet, pour son prochain calcul."""
+    trellis = setting(asset, "TRELLIS")
+    return {
+        "model": setting(asset, "IMAGE_MODEL"),
+        "count": setting(asset, "PROPOSALS"),
+        "cut": setting(asset, "CUTOUT_MODEL"),
+        "gpu": " → ".join(setting(asset, "COLAB_GPUS")),
+        "texture": str(trellis["texture_size"]),
+        "faces": trellis["decimation_target"],
+        "quality": trellis["pipeline_type"],
+        "clay": str(setting(asset, "CLAY_SIZE")),
+        "iou": setting(asset, "VIEW_MIN_IOU"),
+        "agent": AGENTS[setting(asset, "AGENT")],
+        "agentModel": setting(asset, "AGENT_MODEL"),
+        "effort": setting(asset, "AGENT_EFFORT"),
+    }
+
+
+def latest() -> dict:
+    """Les dernières valeurs utilisées, tous projets confondus : celles d'un nouvel objet."""
+    return {name: getattr(config, name) for names in USED.values() for name in names}
+
+
+def started(asset: Path, step: str) -> None:
+    """Une étape démarre : ses valeurs sont notées dans l'objet, et proposées aux prochains."""
+    values = {name: setting(asset, name) for name in USED.get(step, [])}
+    if step == "ideas":  # figées dans la demande au premier départ, même si l'objet a changé depuis
+        request = load_json(asset / "request.json")
+        values = {"IMAGE_MODEL": request["image_model"], "PROPOSALS": request["proposals"]}
+    elif step == "views" and (asset / "request.json").is_file():  # les vues suivent le modèle du héros : rien n'a été choisi ici
+        values = {}
+    if values:
+        with projects.writing:
+            projects.update(asset, used=card(asset).get("used", {}) | values)
+            _save(values)
+
+
+def write_machine(changes: dict) -> None:
+    _save(_converted(changes, machine(), {}))
+
+
+def write(asset: Path, changes: dict) -> None:
+    with projects.writing:
+        values = _converted(changes, of(asset), {name: setting(asset, name) for name in latest()})
+        projects.update(asset, settings=card(asset).get("settings", {}) | values)
+
+
+def _save(values: dict) -> None:
+    with projects.writing:
+        save_json(load_json(config.SETTINGS_FILE) | values, config.SETTINGS_FILE)
+        vars(config).update(values)  # ce processus relit config ; la pipeline, elle, le recharge à chaque lancement
+
+
+def _converted(form: dict, before: dict, values: dict) -> dict:
+    """Ce qui change, sous les noms de config.py. `values` : les valeurs actuelles. ValueError si une seule est refusée."""
+    if unknown := form.keys() - before.keys():
+        raise ValueError(f"Réglage inconnu : {', '.join(unknown)}.")
+    new = {}
+    for key in form:
         if form[key] == before[key]:
             continue
         name, convert = FIELDS[key]
@@ -49,18 +107,15 @@ def write(form: dict) -> None:
             value = convert(form[key])
         except (ValueError, TypeError, KeyError) as error:
             raise ValueError(f"Réglage refusé : « {form[key]} ». {error if isinstance(error, _Refused) else ''}".strip()) from None
-        if name in trellis:
-            trellis[name] = value
-            values["TRELLIS"] = trellis
+        if name in config.TRELLIS:
+            new["TRELLIS"] = new.get("TRELLIS", values["TRELLIS"]) | {name: value}
         else:
-            values[name] = value
-    if values.keys() & {"AGENT", "AGENT_MODEL", "AGENT_EFFORT"}:
-        agent, model, effort = (values.get(name, getattr(config, name)) for name in ("AGENT", "AGENT_MODEL", "AGENT_EFFORT"))
+            new[name] = value
+    if new.keys() & {"AGENT", "AGENT_MODEL", "AGENT_EFFORT"}:
+        agent, model, effort = ((values | new)[name] for name in ("AGENT", "AGENT_MODEL", "AGENT_EFFORT"))
         if effort not in config.AGENT_MODELS[agent].get(model, ("", []))[1]:
             raise ValueError(f"Réglage refusé : {AGENTS[agent]} ne propose pas « {model} » avec la réflexion « {effort} ».")
-    if values:
-        save_json(load_json(config.SETTINGS_FILE) | values, config.SETTINGS_FILE)
-        vars(config).update(values)  # la page relit config ; la pipeline, elle, le recharge à chaque lancement
+    return new
 
 
 class _Refused(ValueError):
@@ -90,7 +145,7 @@ def _program(value: str) -> str:
     return path
 
 
-def _folder(value: str) -> str:
+def folder(value: str) -> str:
     path = Path(value).expanduser()
     if not path.is_absolute():
         raise _Refused("Il faut un chemin complet, qui commence par / ou ~.")
@@ -112,7 +167,6 @@ def _text(value: str) -> str:
 
 # Nom dans la page : (nom dans config.py, ou clé de TRELLIS ; conversion).
 FIELDS = {
-    "output": ("OUTPUT_DIR", lambda value: _folder(value) if value.strip() else None),
     "model": ("IMAGE_MODEL", _choice(config.IMAGE_MODELS)),
     "count": ("PROPOSALS", _number(1, 8)),
     "cut": ("CUTOUT_MODEL", _text),
@@ -123,13 +177,13 @@ FIELDS = {
     "clay": ("CLAY_SIZE", _choice(PIXELS, int)),
     "iou": ("VIEW_MIN_IOU", _number(0, 1, float)),
     "agent": ("AGENT", lambda value: {label: key for key, label in AGENTS.items()}[value]),
-    "agentModel": ("AGENT_MODEL", str),  # vérifiés ensemble dans `write`
+    "agentModel": ("AGENT_MODEL", str),  # vérifiés ensemble dans `_converted`
     "effort": ("AGENT_EFFORT", str),
     "blender": ("BLENDER", _program),
     "agy": ("AGY", _program),
     "chrome": ("CHROME", _program),
     "port": ("CHROME_PORT", _number(1, 65535)),
-    "profile": ("CHROME_PROFILE", _folder),
+    "profile": ("CHROME_PROFILE", folder),
     "retry": ("GPU_RETRY_S", _number(1, 7200)),
     "wait": ("GPU_MAX_WAIT_S", _number(1, 86400)),
 }

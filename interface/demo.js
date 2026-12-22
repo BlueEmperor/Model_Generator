@@ -200,6 +200,9 @@ const replies={
     replies.select(null,{project:data.projects.at(-1).id})
   }else Object.assign(project(),{path,output})
  },
+ // open : path d’un projet existant, même déplacé. Le serveur répond { copy: autre dossier } si c’est la copie d’un projet
+ // toujours en place : renvoyer alors copy = attach (il remplace l’autre) ou clone (projet à part, nouveaux identifiants).
+ open(a,{path}){replies.project(null,{name:path.split('/').filter(Boolean).at(-1)});project().path=path},
  // create : objects = [{name, references}], ordre de saisie conservé.
  create(a,{objects}){
    const created=objects.map(o=>sample(o.name,'draft',null,{project:data.project,references:o.references}))

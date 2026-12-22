@@ -1,13 +1,17 @@
 """Étape 2 : le brut 3D. Les héros détourés partent sur Drive, TRELLIS.2 tourne sur Colab, raw.glb revient."""
 
+import hashlib
 import json
+import secrets
+import shutil
 import subprocess
-import time
+from itertools import groupby
 from pathlib import Path
 
 import config
 import link
 from services import colab
+from state import load_json, save_json, setting
 
 DRIVE = f"{config.DRIVE_REMOTE}{config.DRIVE_ROOT}"
 
@@ -29,49 +33,74 @@ def run(assets: list[Path]) -> None:
     if not config.HF_TOKEN_FILE.is_file():
         raise RuntimeError(f"Token Hugging Face absent ({config.HF_TOKEN_FILE}) : lance `hf auth login`.")
 
+    keys = {a: _key(a) for a in ready}
     for a in ready:
-        _pull(a)  # résultats déjà sur Drive si la pipeline s'est arrêtée après Colab
+        _pull(a, keys[a])  # résultats déjà sur Drive si la pipeline s'est arrêtée après Colab
     todo = [a for a in ready if not done(a)]
-    if not todo:
-        return
+    # Une session Colab par ordre de préférence des GPU : il vaut pour toute la session.
+    for gpus, group in groupby(sorted(todo, key=_gpus), key=_gpus):
+        _compute(list(group), keys, gpus)
 
-    for a in todo:
-        _push(a)
+
+def _gpus(asset: Path) -> list[str]:
+    return setting(asset, "COLAB_GPUS")
+
+
+def _compute(assets: list[Path], keys: dict[Path, str], gpus: list[str]) -> None:
+    link.task(0)
+    for a in assets:
+        _push(a, keys[a])
     colab.run_notebook(
         config.COLAB_NOTEBOOK,
         uploads={config.HF_TOKEN_FILE: "/content/hf_cache/token"},  # fichier plutôt que --env, gardé en clair dans l'historique du CLI
         drive_check=f"/content/drive/MyDrive/{config.DRIVE_ROOT}/inbox",
-        variables={"ONLY_ASSETS": [a.name for a in todo]},  # sinon le notebook traite aussi les vieux jobs d'inbox/
+        variables={"ONLY_ASSETS": [keys[a] for a in assets]},  # sinon le notebook traite aussi les vieux jobs d'inbox/
+        gpus=gpus,
     )
     link.task(4)
-    for a in todo:
-        _pull(a)
+    for a in assets:
+        _pull(a, keys[a])
         if done(a):
             link.event("Colab", "Brut téléchargé", a)
         else:
             link.event("Colab", "Pas de raw.glb, voir trellis/*/result.json", a, "error")
 
 
-def _push(asset: Path) -> None:
-    dest = f"{DRIVE}/inbox/{asset.name}"
-    job = {"asset_slug": asset.name, "hero_image": "hero.png", "targets": {"trellis2": config.TRELLIS}}
+def _key(asset: Path) -> str:
+    """Le nom de ce calcul sur Drive, gardé dans drive.json. Un autre héros ou d'autres réglages en donnent un nouveau :
+
+    le résultat d'un ancien calcul, même rendu en retard, ne peut plus être pris pour le bon.
+    """
+    wanted = {"hero": hashlib.sha256((asset / "hero_cut.png").read_bytes()).hexdigest(), "settings": setting(asset, "TRELLIS")}
+    saved = load_json(asset / "drive.json")
+    if not saved.get("key", "").startswith(f"{asset.name}-"):  # dossier copié : cette clé reste à l'original
+        saved = {}
+    if wanted.items() <= saved.items():
+        return saved["key"]
+    former = saved.get("former", []) + ([saved["key"]] if saved else [])  # pour savoir un jour quoi nettoyer sur Drive
+    key = f"{asset.name}-{secrets.token_hex(4)}"
+    save_json({"key": key, **wanted, "former": former}, asset / "drive.json")
+    return key
+
+
+def _push(asset: Path, key: str) -> None:
+    dest = f"{DRIVE}/inbox/{key}"
+    job = {"asset_slug": key, "hero_image": "hero.png", "targets": {"trellis2": load_json(asset / "drive.json")["settings"]}}
     subprocess.run(["rclone", "copyto", str(asset / "hero_cut.png"), f"{dest}/hero.png"], check=True)
     subprocess.run(["rclone", "rcat", f"{dest}/job.json"], input=json.dumps(job, indent=2), text=True, check=True)
 
 
-def _pull(asset: Path) -> None:
+def _pull(asset: Path, key: str) -> None:
+    """Reprend le résultat s'il est complet. Le notebook écrit result.json en dernier."""
+    partial = asset / "trellis.tmp"
+    shutil.rmtree(partial, ignore_errors=True)
     # Échoue sans conséquence si le dossier n'existe pas encore sur Drive.
-    subprocess.run(["rclone", "copy", f"{DRIVE}/outbox/{asset.name}", str(asset / "trellis")], capture_output=True)
-
-
-def archive_remote(asset: Path) -> None:
-    """Écarte le résultat gardé sur Drive : `_pull` le reprendrait, et le notebook ne referait pas l'objet."""
-    source = f"{DRIVE}/outbox/{asset.name}"
-    result = subprocess.run(["rclone", "lsf", source], capture_output=True, text=True)
-    if result.returncode == 3:  # ce dossier n'existe pas
-        return
-    if result.returncode == 0:
-        archive = f"{DRIVE}/archives/{asset.name}_{time.strftime('%Y%m%d_%H%M%S')}"
-        result = subprocess.run(["rclone", "moveto", source, archive], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"Drive inaccessible, rien n'a été changé : {result.stderr.strip()[-300:]}")
+    subprocess.run(["rclone", "copy", f"{DRIVE}/outbox/{key}", str(partial)], capture_output=True)
+    for variant in partial.glob("*/"):
+        result = load_json(variant / "result.json")
+        if (result.get("asset_slug"), result.get("status")) != (key, "ok"):
+            (variant / "raw.glb").unlink(missing_ok=True)
+        (asset / "trellis").mkdir(exist_ok=True)
+        shutil.rmtree(asset / "trellis" / variant.name, ignore_errors=True)
+        variant.rename(asset / "trellis" / variant.name)
+    shutil.rmtree(partial, ignore_errors=True)

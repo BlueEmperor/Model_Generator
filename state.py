@@ -1,14 +1,37 @@
 """L'état d'un objet = les fichiers de son dossier : un fichier présent doit donc toujours être complet et à jour."""
 
 import json
+import re
 from pathlib import Path
 
 from PIL import Image
 
+import config
+
 
 def hero_ready(asset: Path) -> bool:
     """Héros choisi, ou déposé à la main (pas de request.json) : plus rien à inventer, dessiner ou choisir."""
-    return (asset / "hero.png").is_file() or not (asset / "request.json").is_file()
+    by_hand = not (asset / "request.json").is_file() and (asset / "hero_cut.png").is_file()
+    return (asset / "hero.png").is_file() or by_hand
+
+
+def card(asset: Path) -> dict:
+    """La fiche de l'objet, objet.json : titre, description, réglages... Écrite par projects.py seulement."""
+    return load_json(asset / "objet.json")
+
+
+def title(asset: Path) -> str:
+    return card(asset).get("title") or asset.name.replace("_", " ")
+
+
+def setting(asset: Path, name: str):
+    """La valeur de config.py, ou celle que l'objet a en propre."""
+    return card(asset).get("settings", {}).get(name, getattr(config, name))
+
+
+def file_name(text: str) -> str:
+    """Un titre utilisable comme nom de fichier, sur n'importe quel disque."""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", text)[:60].strip(". ") or "Sans titre"
 
 
 def save_png(image: Image.Image, path: Path) -> None:

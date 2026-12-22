@@ -3,12 +3,14 @@
 from multiprocessing.connection import Connection
 from pathlib import Path
 
+from state import title
+
 channel: Connection | None = None  # vers server.py, posé par pipeline.py ; None quand une étape est lancée seule
 
 
 def event(tool: str, text: str, asset: Path | None = None, level: str | None = None) -> None:
     """Une ligne du journal. `level` : "warning" ou "error"."""
-    print(f"[{tool}] {f'{asset.name} : ' if asset else ''}{text}", flush=True)
+    print(f"[{tool}] {f'{title(asset)} : ' if asset else ''}{text}", flush=True)
     _send("event", tool=tool, text=text, asset=asset and asset.name, level=level)
 
 

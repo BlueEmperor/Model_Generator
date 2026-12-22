@@ -8,10 +8,13 @@ from urllib.parse import quote
 
 import check
 import config
+import projects
 import settings
-from state import hero_ready, load_json
+from state import card, hero_ready, load_json, title
 from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
 
+# Le fichier ou dossier qui dit qu'une étape a déjà été commencée.
+STARTED = ["request.json", "drive.json", "views", "rebuild"]
 # Les quatre étapes de la page : nom, tâches, étapes de la pipeline.
 STEPS = [
     ("Héros 2D", ["Idées", "Images Flow", "Choix du héros", "Détourage"], [ideas, heroes, pick, cutout]),
@@ -21,57 +24,116 @@ STEPS = [
 ]
 
 
-def assets() -> list[Path]:
-    """Le plus récent d'abord."""
-    if not config.ASSETS_DIR.is_dir():
-        return []
-    return sorted((p for p in config.ASSETS_DIR.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+def snapshot(project: str, slug: str, job) -> dict:
+    """`project`, `slug` : ce que la page affiche ; vides ou disparus, la dernière sélection, sinon le premier objet du projet."""
+    roots, saved = projects.roots(), projects.selection()
+    everything = [(id, asset) for id, root in roots.items() for asset in projects.assets_in(root)]
+    owners = {asset.name: id for id, asset in reversed(everything)}  # le premier, comme projects.find
+    slug = slug if slug in owners else "" if project in roots else saved["asset"]
+    project = owners.get(slug) or next((id for id in (project, saved["project"], *roots) if id in roots), "")
+    shown = slug if slug in owners else next((asset.name for id, asset in everything if id == project), None)
 
-
-def snapshot(slug: str, job) -> dict:
-    """`slug` : l'objet affiché ; inconnu ou vide, celui du travail en cours, sinon le plus récent."""
-    everything = assets()
-    asset = next((a for a in everything if a.name == slug), None) or next((a for a in everything if a in job.assets), everything[0] if everything else None)
     data = {
-        "assets": [{"slug": a.name, "name": _name(a), "status": _live_status(a, job)} for a in everything],
-        "asset": None, "steps": [], "busy": job.running, "events": list(job.events), "settings": settings.read(),
         "agents": {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()},
+        "machine": settings.machine(),
+        "projects": [_project(id, root, id in roots) for id, root in projects.known().items()],
+        "project": project, "assets": [], "asset": None, "queue": [], "limits": {},
     }
-    if not asset:
-        return data
-    request, result = load_json(asset / "request.json"), _result(asset)
-    pictures = media(asset)
-    passes = _passes(asset)
+    seen = {}
+    for id, asset in everything:
+        try:
+            if seen.setdefault(asset.name, asset) != asset:  # dossier copié à la main dans un autre projet
+                raise ValueError(f"il a le même identifiant que {seen[asset.name]}. Renomme ce dossier-ci pour en faire un objet à part")
+            line = _line(asset, id, job)
+            if asset.name == shown:
+                data["asset"] = line | _details(asset, job, line)
+        except (ValueError, KeyError, TypeError, OSError) as error:  # un fichier abîmé ne doit pas cacher les autres objets
+            line = _unreadable(asset, id, error)
+            if asset.name == shown and not data["asset"]:
+                data["asset"] = line
+        data["assets"].append(line)
+    return data
+
+
+def _project(id: str, root: Path, present: bool) -> dict:
+    if not present:
+        return {"id": id, "name": root.name, "folders": [], "path": str(root), "output": "", "missing": True}
+    about = projects.read(root)
+    return {"id": id, "name": about.get("name", root.name), "folders": about.get("folders", []), "path": str(root), "output": about.get("output", ""), "missing": False}
+
+
+def _line(asset: Path, project: str, job) -> dict:
+    """Ce que la bibliothèque et Suivi montrent d'un objet."""
+    about, chosen = card(asset), load_json(asset / "request.json").get("chosen")
+    thumb = f"p{chosen}" if chosen and (asset / "proposals" / f"{chosen:02d}.png").is_file() else "hero" if _hero(asset) else None
+    return {
+        "slug": asset.name, "name": title(asset), "project": project, "folder": about["folder"], "parent": about["parent"],
+        "group": False, "trashed": False, "thumb": thumb, "missing": [], "media": _addresses(asset, [thumb] if thumb else []),
+        "version": about["version"], "auto": about["auto"], "run": {"id": about["run"], "pass": len(check.passes(asset))},
+        "steps": _steps(asset, job),
+    }
+
+
+def _details(asset: Path, job, line: dict) -> dict:
+    """Le reste, pour le seul objet affiché."""
+    about, request, result, pictures, passes = card(asset), load_json(asset / "request.json"), _result(asset), media(asset), _passes(asset)
+    camera = load_json(asset / "views" / "cameras.json")
     critiques = [(n, asset / "rebuild" / f"critique_{n}.md") for n in (1, 2)]
     report = asset / "rebuild" / "report.md"
-    return data | {
-        "asset": {"slug": asset.name, "name": _name(asset)},
-        "question": job.question if job.asks(asset) else None,
-        "media": {name: f"files/{quote(asset.name)}/{name}?{path.stat().st_mtime_ns}" for name, path in pictures.items()},
-        "run": {
-            "hero": request.get("chosen") if hero_ready(asset) else None,
+    agent = about["used"].get("AGENT")
+    addresses = _addresses(asset, pictures)
+    series, heroes = _heroes(asset, request, addresses)
+    return {
+        "description": about["description"],
+        "references": [{"name": one["name"], "url": addresses[f"ref-{one['file']}"]} for one in about["references"] if f"ref-{one['file']}" in addresses],
+        "media": addresses,
+        "series": series, "heroes": heroes,
+        "run": line["run"] | {
+            "front": next((view for view, turn in clay.TURNS.items() if turn == camera.get("turn")), None),
+            "raw": None,
+            "hero": (request.get("chosen") if request else 1) if hero_ready(asset) else None,
             "imageModel": request.get("image_model"),
-            "agent": settings.AGENTS[config.AGENT],
-            "pass": len(passes),
+            "agent": settings.AGENTS[agent] if agent and (asset / "rebuild").exists() else None,
             "model": rebuild.done(asset),
             "gpu": result.get("gpu_name", "").removeprefix("NVIDIA ") or None,
             "started": job.started if asset in job.assets else None,
             "ended": job.ended if asset in job.assets else None,
         },
-        "steps": _steps(asset, job, passes),
-        "heroes": _heroes(asset),
         "views": _views(asset, job, pictures),
         "passes": passes,
         "critiques": [_critique(n, path) for n, path in critiques if path.is_file()],
         "report": report.read_text() if report.is_file() else None,
+        "events": [{key: event[key] for key in ("time", "text", "tool", "level")} for event in job.events if asset.name in event["assets"]],
+        "settings": settings.of(asset),
     }
+
+
+def _unreadable(asset: Path, project: str, error: Exception) -> dict:
+    steps = [{"name": name, "tasks": tasks, "time": "", "summary": "", "status": "blocked", "finished": 0} for name, tasks, _ in STEPS]
+    steps[0] |= {"status": "error", "message": f"Problème avec {asset} : {error}"}
+    return {
+        "slug": asset.name, "name": asset.name, "project": project, "folder": "", "parent": None, "group": False, "trashed": False,
+        "thumb": None, "missing": [], "media": {}, "version": 1, "auto": [False] * 4, "steps": steps,
+        "run": {"id": None, "pass": 0, "front": None, "raw": None, "hero": None, "imageModel": None, "agent": None, "model": False, "gpu": None, "started": None, "ended": None},
+        "description": "", "references": [], "series": [], "heroes": [], "views": [], "passes": [], "critiques": [], "report": None, "events": [], "settings": None,
+    }
+
+
+def _addresses(asset: Path, names) -> dict[str, str]:
+    pictures = media(asset)
+    return {name: f"files/{quote(asset.name)}/{quote(name)}?{pictures[name].stat().st_mtime_ns}" for name in names}
+
+
+def _hero(asset: Path) -> Path | None:
+    return next((asset / name for name in ("hero_cut.png", "hero.png") if (asset / name).is_file()), None)
 
 
 def media(asset: Path) -> dict[str, Path]:
     """Les images d'un objet, sous le nom que la page leur donne."""
     folder, passes = asset / "views", check.passes(asset)
     found = {f"p{int(path.stem)}": path for path in (asset / "proposals").glob("[0-9]*.png")}
-    found["hero"] = next((asset / f for f in ("hero_cut.png", "hero.png") if (asset / f).is_file()), asset / "hero.png")
+    found |= {f"ref-{path.name}": path for path in (asset / "refs").glob("*")}
+    found["hero"] = _hero(asset) or asset / "hero.png"
     found["raw"] = passes[-1] / "raw_hero.png" if passes else folder / "clay_front.png"  # en couleur dès la première passe
     for view in pick_views.VIEWS:
         found |= {view: folder / f"{view}.png", f"clay_{view}": folder / f"clay_{view}.png", f"grid{view}": folder / "grid" / f"{view}.png"}
@@ -82,28 +144,33 @@ def media(asset: Path) -> dict[str, Path]:
     return {name: path for name, path in found.items() if path.is_file()}
 
 
-def _name(asset: Path) -> str:
-    subject = load_json(asset / "request.json").get("subject") or asset.name.replace("_", " ")
-    return subject[:1].upper() + subject[1:]
-
-
 def _result(asset: Path) -> dict:
     raw = trellis.raw_glb(asset)
     return load_json(raw.with_name("result.json")) if raw else {}
 
 
-def _live_status(asset: Path, job) -> str:
-    if all(module.done(asset) for _, _, modules in STEPS for module in modules):
-        return "done"
-    if asset in job.assets and asset.name in job.failed:
-        return "error"
-    if job.running and asset in job.assets:
-        return "waiting" if job.asks(asset) else "running"
-    return "error" if asset in job.assets and not job.stopped else "stopped"
+def live(asset: Path, job) -> tuple[int | None, str]:
+    """L'étape de la page à faire maintenant, et son état : None et "done" si l'objet est terminé."""
+    number = next((n for n, (_, _, modules) in enumerate(STEPS) if not all(module.done(asset) for module in modules)), None)
+    if number is None:
+        return None, "done"
+    if asset in job.assets:
+        if asset.name in job.failed:
+            return number, "error"
+        if job.running:
+            return number, "stopping" if job.stopped else "waiting" if job.asks(asset) else "running"
+        return number, "stopped" if job.stopped else "error"
+    if (asset / STARTED[number]).exists():
+        return number, "stopped"
+    return number, "ready" if number or hero_ready(asset) or card(asset)["description"] else "draft"
 
 
-def _steps(asset: Path, job, passes: list[dict]) -> list[dict]:
-    steps, live = [], _live_status(asset, job)
+def _steps(asset: Path, job) -> list[dict]:
+    steps, passes = [], len(check.passes(asset))
+    question = job.question  # le fil qui écoute la pipeline peut la retirer entre deux lignes
+    current, status = live(asset, job)
+    if status == "waiting" and not question:
+        status = "running"
     for number, (name, tasks, modules) in enumerate(STEPS):
         finished = len(list(takewhile(lambda module: module.done(asset), modules)))
         step = {"name": name, "tasks": tasks, "time": "", "summary": _summary(number, asset, passes)}
@@ -111,21 +178,21 @@ def _steps(asset: Path, job, passes: list[dict]) -> list[dict]:
             step |= {"status": "done", "finished": len(tasks), "badge": step["summary"]}
             if number == 1 and (seconds := _result(asset).get("duration_s")):
                 step["time"] = f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
-        elif any(s["status"] != "done" for s in steps):
-            step |= {"status": "todo", "finished": 0}
+        elif number != current:
+            step |= {"status": "blocked", "finished": 0}
         else:
-            step |= {"status": live, "finished": _finished(number, finished, asset, job, passes)}
-            if live == "waiting":
-                step["question"] = job.question["name"]
-            elif live == "running":
+            step |= {"status": status, "finished": _finished(number, finished, asset, job, passes)}
+            if status == "waiting":
+                step |= {"question": question["name"], "url": question.get("url")}
+            elif status == "running":
                 step["summary"] = _latest(asset, job) if asset in job.working else "Attend la fin de l’étape pour les autres objets"
-            elif live == "error":
+            elif status == "error":
                 step["message"] = _latest(asset, job, serious=True)
         steps.append(step)
     return steps
 
 
-def _finished(number: int, modules: int, asset: Path, job, passes: list[dict]) -> int:
+def _finished(number: int, modules: int, asset: Path, job, passes: int) -> int:
     """Le nombre de tâches faites, dans une étape qui n'est pas terminée."""
     if number == 1:
         return job.task if asset in job.working and job.step == "trellis" else 0
@@ -138,36 +205,50 @@ def _finished(number: int, modules: int, asset: Path, job, passes: list[dict]) -
     return modules
 
 
-def _summary(number: int, asset: Path, passes: list[dict]) -> str:
+def _summary(number: int, asset: Path, passes: int) -> str:
     if number == 0:
         count = len(list((asset / "proposals").glob("[0-9]*.png")))
-        return f"{count} proposition{'s' if count > 1 else ''}" if count else "Héros déposé à la main" if not (asset / "request.json").is_file() else ""
+        return f"{count} proposition{'s' if count > 1 else ''}" if count else "Héros déposé à la main" if hero_ready(asset) else ""
     if number == 1:
         faces = _result(asset).get("face_count")
         return f"TRELLIS.2 · {faces:,} faces".replace(",", " ") if faces else "TRELLIS.2"
     if number == 2:
         count = sum((asset / "views" / f"{view}.png").is_file() for view in pick_views.VIEWS)
         return f"{count} vue{'s' if count > 1 else ''} sur {len(pick_views.VIEWS)}"
-    return f"Passe {len(passes):03d}" if passes else "Aucune passe"
+    return f"Passe {passes:03d}" if passes else "Aucune passe"
 
 
 def _latest(asset: Path, job, serious: bool = False) -> str:
     """Le dernier événement qui concerne l'objet ; `serious` : la dernière erreur, sinon le dernier avertissement."""
-    mine = [event for event in job.events if event["run"] == job.run and event["asset"] in (None, asset.name)]
+    mine = [event for event in job.events if event["run"] == job.run and asset.name in event["assets"]]
     if serious:
         mine = [e for e in mine if e["level"] == "error"] or [e for e in mine if e["level"]]
         return mine[0]["text"] if mine else "L’étape n’est pas allée au bout, sans dire pourquoi. Le terminal en dit peut-être plus."
     return mine[0]["text"] if mine else "Démarrage"
 
 
-def _heroes(asset: Path) -> list[dict]:
+def _heroes(asset: Path, request: dict, addresses: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """Les séries et leurs images. Un héros déposé à la main forme une série importée."""
+    if not request:
+        if not (hero := _hero(asset)):
+            return [], []
+        file = {"name": hero.name, "url": addresses["hero"]}
+        series = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1}
+        return [series], [{"number": 1, "name": title(asset), "image": "hero", "series": 1}]
     titles = [idea["title"] for idea in load_json(asset / "ideas.json") or []]
     numbers = sorted(int(path.stem) for path in (asset / "proposals").glob("[0-9]*.png"))  # Flow peut en oublier
-    return [{"number": n, "name": titles[n - 1] if n <= len(titles) else ""} for n in numbers]
+    count, last = request["proposals"], request["series"]
+    # Seule la dernière demande est gardée : la description des séries d'avant n'est plus connue.
+    series = [
+        {"id": n, "mode": "ideas", "model": request["image_model"], "count": count, "description": request["subject"] if n == last else None, "references": []}
+        for n in range(1, last + 1)
+    ]
+    return series, [{"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": (n - 1) // count + 1} for n in numbers]
 
 
 def _views(asset: Path, job, pictures: dict[str, Path]) -> list[dict]:
-    kept = job.question.get("kept", {}) if job.asks(asset) else {}
+    question = job.question
+    kept = question.get("kept", {}) if question and job.asks(asset) else {}
     result = []
     for view in pick_views.VIEWS:
         attempts = [{"image": path.stem, "score": _score(asset / "views" / f"clay_{view}.png", path)} for path in views.attempts(asset, view)]
@@ -176,7 +257,9 @@ def _views(asset: Path, job, pictures: dict[str, Path]) -> list[dict]:
     return result
 
 
-def _score(clay_file: Path, painted_file: Path) -> float:
+def _score(clay_file: Path, painted_file: Path) -> float | None:
+    if not clay_file.is_file():
+        return None
     return _cached_score(clay_file, clay_file.stat().st_mtime_ns, painted_file, painted_file.stat().st_mtime_ns)
 
 

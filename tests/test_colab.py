@@ -47,9 +47,9 @@ import config, link
 from services import colab
 config.COLAB_CLI = [sys.executable, {cli!r}]
 colab.DRIVE_MAX_WAIT_S = 3
-config.COLAB_GPUS, config.GPU_RETRY_S = ["L4", "A100"], 0
+config.GPU_RETRY_S = 0
 link.channel = Connection(int(sys.argv[1]))
-colab.run_notebook(config.COLAB_NOTEBOOK, {{}}, "/x", {{}})
+colab.run_notebook(config.COLAB_NOTEBOOK, {{}}, "/x", {{}}, ["L4", "A100"])
 '''
 
 

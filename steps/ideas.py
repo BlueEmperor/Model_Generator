@@ -23,7 +23,7 @@ SCHEMA = {
 
 
 def done(asset: Path) -> bool:
-    return hero_ready(asset) or _missing(asset) <= 0
+    return hero_ready(asset) or ((asset / "request.json").is_file() and _missing(asset) <= 0)  # pas de demande : un brouillon
 
 
 def run(assets: list[Path]) -> None:

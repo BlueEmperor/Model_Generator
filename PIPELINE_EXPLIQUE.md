@@ -6,6 +6,8 @@ On part d'une idée en mots et on arrive à un modèle 3D propre.
 
 Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Ouvre **Nouvelle génération**, ajoute les objets et leurs références, puis clique sur **Continuer**. Sur Pipeline, vérifie le lot et les [réglages de chaque étape](interface/README.md) avant de cliquer sur **Lancer**.
 
+Tes objets sont rangés dans des **projets** : un dossier où tu veux sur ton disque, avec tout le travail dedans. Chaque objet y garde sa description et ses réglages. *(Interface en refonte : la nouvelle page n'utilise pas encore les projets.)*
+
 Chaque fois que la pipeline a besoin de toi, la page passe en jaune et te pose la question.
 
 Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite sur un objet, par exemple après une panne, il la saute.

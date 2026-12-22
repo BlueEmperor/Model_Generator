@@ -161,10 +161,11 @@ const navigationActions={
  },
  projects(){
   popup('Projets récents',`<div class="files">${data.projects.map(p=>btn('switchProject-'+p.id,p.id===data.project?'FolderOpen':'Folder',safe(p.name))).join('')}</div>
-  ${footer(btn('paths','FolderOutput','Emplacement et export','border'),btn('newProject','Plus','Créer un projet','primary'))}`)
+  ${footer(btn('paths','FolderOutput','Emplacement et export','border'),btn('openFolder','FolderOpen','Ouvrir un dossier','border'),btn('newProject','Plus','Créer un projet','primary'))}`)
  },
  switchProject(project){dialog.close();resetNavigation();send('select',{project})},
  newProject(){popup('Créer un projet',`<form data-kind="project"><label>Nom du projet<input required pattern=".*\\S.*" name="name"></label>${footer(cancel(),submit('Créer'))}</form>`)},
+ openFolder(){popup('Ouvrir un projet',`<form data-kind="open"><label>Dossier du projet<input required name="path" placeholder="~/Documents/Projets_3D/Forge"></label>${footer(cancel(),submit('Ouvrir'))}</form>`)},
  paths(){popup('Emplacement et export',`<form data-kind="paths"><label>Dossier du projet<input required name="path" value="${safe(project().path)}"></label><label>Copie du GLB<input name="output" placeholder="Facultatif" value="${safe(project().output)}"></label>${footer(cancel(),submit('Enregistrer'))}</form>`)},
  rename(){
   popup('Renommer ou ranger',`<form data-kind="rename"><label>Titre<input required pattern=".*\\S.*" name="name" value="${safe(data.asset.name)}"></label><label>Dossier<input list="folders" name="folder" value="${safe(data.asset.folder)}" placeholder="Aucun dossier"><datalist id="folders">${project().folders.map(f=>`<option value="${safe(f)}"></option>`).join('')}</datalist></label>${footer(cancel(),submit('Enregistrer'))}</form>`)
@@ -189,6 +190,7 @@ const navigationActions={
 }
 const navigationForms={
  project(form){resetNavigation();dialog.close();send('project',{name:form.get('name').trim()})},
+ open(form){resetNavigation();dialog.close();send('open',{path:form.get('path').trim()})},
  paths(form){confirmAction('project',Object.fromEntries(form))},
  rename(form){confirmAction('edit',{changes:{name:form.get('name').trim(),folder:form.get('folder').trim()}});render()}
 }

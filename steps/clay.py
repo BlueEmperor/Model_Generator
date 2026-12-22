@@ -8,7 +8,7 @@ from PIL import Image
 import config
 import link
 from services import blender
-from state import save_png
+from state import save_png, setting
 from steps import trellis
 
 SCRIPT = config.ROOT / "blender_scripts" / "clay_views.py"
@@ -39,7 +39,7 @@ def run(assets: list[Path]) -> None:
 def _render(asset: Path, turn: int) -> None:
     folder = asset / "views"
     folder.mkdir(exist_ok=True)
-    blender.run(SCRIPT, trellis.raw_glb(asset), folder, turn, config.CLAY_SIZE, folder / "cameras.tmp")
+    blender.run(SCRIPT, trellis.raw_glb(asset), folder, turn, setting(asset, "CLAY_SIZE"), folder / "cameras.tmp")
 
 
 def _confirm_front(asset: Path) -> None:

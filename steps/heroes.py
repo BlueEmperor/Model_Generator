@@ -33,10 +33,13 @@ def run(assets: list[Path]) -> None:
             link.event("Flow", f"{len(missing)} image(s) demandée(s)", asset)
             (asset / "proposals").mkdir(exist_ok=True)
             files = list(missing)
-            wanted = json.loads((asset / "request.json").read_text())["image_model"]
+            request = json.loads((asset / "request.json").read_text())
+            wanted = request["image_model"]
+            # Les demandes d'avant les projets n'ont pas de liste : toutes les images de refs/ comptent.
+            references = [asset / "refs" / name for name in request["references"]] if "references" in request else sorted((asset / "refs").glob("*"))
             for n, image in flow.generate(
                 page,
-                requests=[(_prompt(idea), sorted((asset / "refs").glob("*"))) for idea in missing.values()],
+                requests=[(_prompt(idea), references) for idea in missing.values()],
                 models=config.IMAGE_MODELS[config.IMAGE_MODELS.index(wanted):],
             ):
                 save_png(image, files[n])

@@ -44,7 +44,6 @@ for name, (toward_camera, up) in VIEWS.items():
     right = up.cross(toward_camera)
     scale = max(abs(extent.dot(right)), abs(extent.dot(up))) * FRAMING
     setup.aim(scene.camera, center, right, up, scale, extent.length)
-    scene.render.filepath = str(Path(folder) / f"clay_{name}.png")
-    bpy.ops.render.render(write_still=True)
+    setup.render(scene, Path(folder) / f"clay_{name}.png")
     cameras[name] = {"center": list(center), "right": list(right), "up": list(up), "scale": scale}
 Path(cameras_file).write_text(json.dumps({"turn": int(turn), "views": cameras}, indent=1))

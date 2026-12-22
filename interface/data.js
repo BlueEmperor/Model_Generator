@@ -37,9 +37,12 @@ const data = {
     notifications: false, // préférence simulée, aucune demande au navigateur
   },
   // Projets ouverts. id stable, name affiché, path et output simulés, folders = dossiers logiques.
+  // missing vrai si le dossier a disparu : le projet reste listé, à rouvrir à sa nouvelle place.
   projects: [],
   project: '', // id du projet affiché
-  assets: [], // objets de tous les projets, dans l’ordre de la bibliothèque (forme ci-dessous)
+  // Objets de tous les projets, dans l’ordre de la bibliothèque (forme ci-dessous). Le serveur n’y met que l’essentiel :
+  // le reste (description, références, héros, vues, passes, événements, réglages) n’est envoyé que pour `asset`.
+  assets: [],
   asset: null, // objet sélectionné, ou null si le projet est vide
   queue: [], // slugs des objets en file, par ordre de priorité
   limits: {}, // par fournisseur, windows = [{ name, used (%), reset (secondes Unix) }] ou null

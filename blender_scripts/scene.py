@@ -1,6 +1,7 @@
 """Mise en place commune des scripts Blender : import du brut, caméra et éclairage des rendus."""
 
 import math
+from pathlib import Path
 
 import bpy
 from mathutils import Matrix, Vector
@@ -47,3 +48,8 @@ def flat_light() -> bpy.types.View3DShading:
     shading.cavity_type = "BOTH"
     shading.show_specular_highlight = False  # aucun pixel blanc sur l'objet : la silhouette se lit sur le fond
     return shading
+
+
+def render(scene: bpy.types.Scene, path: Path) -> None:
+    scene.render.filepath = str(path).replace("{", "{{").replace("}", "}}")  # Blender y lirait une variable à remplacer
+    bpy.ops.render.render(write_still=True)

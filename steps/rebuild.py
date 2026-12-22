@@ -1,9 +1,10 @@
 """Étape 4 : la reconstruction. Un agent reconstruit l'objet par script Blender : rebuild/model.glb.
 
-Repartir d'une passe, avec une demande facultative : uv run python -m steps.rebuild robot_guerrier 3 "Affine la lame"
+Repartir d'une passe, avec une demande facultative : uv run python -m steps.rebuild <dossier de l'objet> 3 "Affine la lame"
 """
 
 import json
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ import check
 import config
 import link
 from services import sandbox
-from state import archive_slot
+from state import archive_slot, card, file_name, load_json, save_json, setting, title
 from steps import grid, pick_views
 
 GUIDES = config.ROOT / "consignes"
@@ -21,7 +22,7 @@ TOOLS = ["check.py", "config.py", "link.py", "state.py", "services", "steps", "b
 REFERENCES = ["hero.png", "hero_cut.png", "trellis", "views/cameras.json", "views/grid", "views/clay_*.png", *(f"views/{view}.png" for view in pick_views.VIEWS)]
 PROMPT = """Reconstruis l'objet 3D « {name} » en suivant {guide}, à lire en entier avant de commencer.
 Dossier de l'objet : {asset}
-Commande de contrôle : {python} {check} {asset}
+Commande de contrôle : {check}
 Blender, pour mesurer le brut : {blender} -b --factory-startup --python <script>
 Consignes du critique : {critique}"""
 RESTART = """
@@ -42,7 +43,7 @@ def run(assets: list[Path]) -> None:
         if not grid.done(asset) or not (asset / "hero_cut.png").is_file():
             link.event("Reconstruction", "Vues graduées ou hero_cut.png manquants, objet ignoré", asset, "warning")
             continue
-        link.event("Reconstruction", f"Confiée à {config.AGENT_MODEL} (réflexion {config.AGENT_EFFORT}), cela peut être long", asset)
+        link.event("Reconstruction", f"Confiée à {setting(asset, 'AGENT_MODEL')} (réflexion {setting(asset, 'AGENT_EFFORT')}), cela peut être long", asset)
         try:
             _rebuild(asset)
         except RuntimeError as error:  # les objets suivants gardent leur chance
@@ -58,7 +59,7 @@ def restart(asset: Path, number: int, message: str = "") -> None:
     passes = check.passes(asset)
     kept = [p for p in passes if int(p.name) <= number]
     if not kept or int(kept[-1].name) != number:
-        raise ValueError(f"{asset.name} : la passe {number:03d} n'existe pas.")
+        raise ValueError(f"{title(asset)} : la passe {number:03d} n'existe pas.")
     start = kept[-1]
 
     fresh = asset / "rebuild.tmp"
@@ -75,8 +76,10 @@ def restart(asset: Path, number: int, message: str = "") -> None:
     message = message.strip()
     (fresh / "reprise.md").write_text(RESTART.format(number=number) + (GUIDANCE.format(message=message) if message else ""))
 
-    folder.rename(archive_slot(asset, "rebuild"))
+    archive = archive_slot(asset, "rebuild")
+    folder.rename(archive)
     fresh.rename(folder)
+    save_json(card(asset).get("used", {}), archive / "reglages.json")  # quel agent a fait ce travail
 
 
 def _rebuild(asset: Path) -> None:
@@ -87,15 +90,15 @@ def _rebuild(asset: Path) -> None:
     report = folder / "report.md"
     report.unlink(missing_ok=True)  # l'agent l'écrit en dernier : sa présence dit que le travail est fini
     prompt = PROMPT.format(
-        name=asset.name, asset=asset, guide=GUIDES / "reconstruction.md", critique=GUIDES / "critique.md",
-        python=sys.executable, check=config.ROOT / "check.py", blender=config.BLENDER,
+        name=title(asset), asset=asset, guide=GUIDES / "reconstruction.md", critique=GUIDES / "critique.md",
+        check=shlex.join([sys.executable, str(config.ROOT / "check.py"), str(asset)]), blender=shlex.quote(config.BLENDER),
     )
     restarted = folder / "reprise.md"  # sur le disque : la demande survit à une interruption
     if restarted.is_file():
         prompt += restarted.read_text()
     code = run_agent(asset, prompt)
     if code != 0 or not report.is_file():
-        raise RuntimeError(f"{config.AGENT} s'est arrêté avant la fin (code {code}).")
+        raise RuntimeError(f"{setting(asset, 'AGENT')} s'est arrêté avant la fin (code {code}).")
     for n in (1, 2):
         if not (folder / f"critique_{n}.md").is_file():
             link.event("Reconstruction", f"La critique {n} n'a pas été faite", asset, "warning")
@@ -105,10 +108,11 @@ def _rebuild(asset: Path) -> None:
     (folder / "model.tmp").replace(folder / "model.glb")
     restarted.unlink(missing_ok=True)
     link.event("Reconstruction", "Modèle livré : rebuild/model.glb", asset)
-    if config.OUTPUT_DIR:
+    if output := load_json(asset.parent.parent / "projet.json").get("output"):
         try:
-            Path(config.OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
-            (folder / "model.glb").copy(Path(config.OUTPUT_DIR) / f"{asset.name}.glb")
+            Path(output).mkdir(parents=True, exist_ok=True)
+            # La fin de l'identifiant distingue deux titres identiques, et retrouve la copie précédente du même objet.
+            (folder / "model.glb").copy(Path(output) / f"{file_name(title(asset))} {asset.name.rpartition('-')[2]}.glb")
         except OSError as error:  # le modèle est livré quand même
             link.event("Reconstruction", f"Copie impossible dans le dossier de sortie : {error}", asset, "warning")
 
@@ -117,16 +121,17 @@ def run_agent(asset: Path, prompt: str) -> int:
     """Lance l'agent enfermé : il n'écrit que dans rebuild/."""
     settings = [config.SETTINGS_FILE] if config.SETTINGS_FILE.is_file() else []  # le contrôle lit les mêmes réglages
     readable = [config.ROOT / tool for tool in TOOLS] + settings + [path for pattern in REFERENCES for path in asset.glob(pattern)]
+    agent = setting(asset, "AGENT")
     blender = Path(shutil.which(config.BLENDER)).resolve().parent
     home, env = {}, {"PATH": f"{blender}:/usr/bin:/bin"}
-    if config.AGENT == "codex":
+    if agent == "codex":
         home[config.CODEX_LOGIN] = ".codex/auth.json"  # il y renouvelle sa connexion
-    elif config.AGENT == "claude":  # le jeton du moment, sans de quoi le renouveler : la connexion de l'utilisateur ne risque rien
+    elif agent == "claude":  # le jeton du moment, sans de quoi le renouveler : la connexion de l'utilisateur ne risque rien
         env["CLAUDE_CODE_OAUTH_TOKEN"] = json.loads(config.CLAUDE_LOGIN.read_text())["claudeAiOauth"]["accessToken"]
-    elif config.AGENT == "agy":
+    elif agent == "agy":
         home = {config.AGY_LOGIN / name: f".gemini/{name}" for name in config.AGY_LOGIN_FILES}
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/absent"  # trousseau injoignable : sans adresse, agy ne se rabat pas sur son fichier
-    command = [part.format(model=config.AGENT_MODEL, effort=config.AGENT_EFFORT) for part in config.AGENTS[config.AGENT]]
+    command = [part.format(model=setting(asset, "AGENT_MODEL"), effort=setting(asset, "AGENT_EFFORT")) for part in config.AGENTS[agent]]
     return sandbox.run(
         [*command, prompt], cwd=asset, readable=[blender, *readable],
         writable=[asset / "rebuild"], home=home, env=env,
@@ -134,6 +139,6 @@ def run_agent(asset: Path, prompt: str) -> int:
 
 
 if __name__ == "__main__":
-    target = config.ASSETS_DIR / sys.argv[1]
+    target = Path(sys.argv[1]).resolve()
     restart(target, int(sys.argv[2]), " ".join(sys.argv[3:]))
     run([target])
