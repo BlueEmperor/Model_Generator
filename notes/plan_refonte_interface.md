@@ -240,6 +240,8 @@ Le serveur possède actuellement un seul `Job`, `pipeline.run()` parcourt dix op
 
 ### Concurrence et lots
 
+Fait le 2026-12-22, avec d'autres limites que ce tableau : celles de `PARALLEL` (`config.py`) font foi.
+
 | Ressource | Politique initiale |
 |---|---|
 | Flow | Une seule opération pilote le profil Chrome dédié. Conserver les images parallèles dans cette opération. |
@@ -279,12 +281,13 @@ Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalit
 - **Lot 1 fait** : `projects.py`, `migrate.py`, réglages par objet, clés Drive. Le fonctionnement est dans `notes/avancement.md`.
 - **Lot 2 fait** : la vraie page pilote le serveur, Auto est respecté. Le fonctionnement est dans `notes/avancement.md`.
 - **Lot 3 fait** : `jobs.py`, questions et échecs gardés dans `objet.json`, Suivi branché. Le fonctionnement est dans `notes/avancement.md`.
+- **Lot 6 commencé** : une limite par outil (`TOOLS`, `PARALLEL`), voir `notes/avancement.md`. Restent les lots Colab à plusieurs objets, Flow et l'agent à 3 après essai réel, et la récupération après panne.
 - **Prochain : lot 4.** Prompt direct, séries, variantes, imports, validation automatique des vues, duplication. Lire d'abord les « Points ouverts » de `notes/avancement.md`.
 - **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `hero`, `drive`, `front`, `views`, `enqueue`, `move`, `dequeue` et `continue`. Il vérifie `project`, `asset` et `run`.
 - **Écarts à connaître pour la suite** :
   - `data.assets` ne contient que des résumés, sauf pour l'objet affiché, dont `live.js` remet le détail dans la liste. Comparer deux objets (lot 5) demandera un second détail au serveur.
   - `mode` et `autoViews` sont refusés comme réglages jusqu'au lot 4. `series` ne prend que `description`.
-  - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file.
+  - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file si son outil est occupé.
   - `trash`, `duplicate`, `variants`, `importHero` et `importRaw` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
   - Le modèle et le nombre d'images sont figés au premier départ : après un arrêt, la page les montre verrouillés. « Modifier et recommencer » les change.
 - **Déjà fait dans la démo, à brancher seulement** : caméras liées dans le visualiseur, variantes, imports du héros et du GLB, règle du seuil de silhouette.

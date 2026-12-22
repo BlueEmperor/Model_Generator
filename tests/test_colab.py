@@ -41,6 +41,7 @@ elif command == "exec":
 '''
 PIPELINE = '''
 import signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)  # comme pipeline.py : ignoré si les tests tournent en arrière-plan
 sys.path.insert(0, {root!r})
 from multiprocessing.connection import Connection
 import config, link

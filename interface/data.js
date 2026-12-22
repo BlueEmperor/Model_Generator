@@ -44,8 +44,8 @@ const data = {
   // le reste (description, références, héros, vues, passes, événements, réglages) n’est envoyé que pour `asset`.
   assets: [],
   asset: null, // objet sélectionné, ou null si le projet est vide
-  queue: [], // slugs des objets en file, par ordre de priorité, sans celui qui calcule
-  paused: false, // vrai si la file attend « Reprendre la file » : après un redémarrage, ou un GPU peut-être resté loué
+  queue: [], // slugs des objets en file, par ordre de priorité, sans ceux qui calculent
+  paused: false, // vrai si la file attend « Reprendre la file » : après un redémarrage, ou pour Colab seul si un GPU est peut-être resté loué
   limits: {}, // par fournisseur, windows = [{ name, used (%), reset (secondes Unix) }] ou null
 }
 

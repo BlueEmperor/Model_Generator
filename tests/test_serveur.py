@@ -29,6 +29,7 @@ from state import card, load_json
 
 # La vraie pipeline, avec de fausses étapes : quatre images par série (Flow oublie la 3), puis chaque question à son tour.
 # Le brut calcule 60 s, sauf si le dossier de l'objet contient « vite », « panne », « google_muet » ou « sans_brut ».
+# Avec « lent », le détourage dure 60 s. Avec « deconnecte », Flow attend 60 s une connexion à Google.
 FAKE = '''
 import json, subprocess, sys, time
 from multiprocessing.connection import Connection
@@ -58,12 +59,17 @@ def ideas_run(assets):
 
 def heroes_run(assets):
     for a in assets:
+        if (a / "deconnecte").exists():
+            link.waiting("login")
+            time.sleep(60)
         request = load_json(a / "request.json")
         for n in (1, 2, 4):
             picture(a / "proposals" / f"{{request['proposals'] * (request['series'] - 1) + n:02d}}.png", "red")
 
 def cutout_run(assets):
     for a in assets:
+        if (a / "lent").exists():
+            time.sleep(60)
         (a / "hero_cut.png").write_bytes((a / "hero.png").read_bytes())
 
 def trellis_run(assets):
@@ -193,9 +199,8 @@ class Serveur(unittest.TestCase):
             server.queue.close()
         server.queue = jobs.Queue()
 
-    @property
-    def job(self):
-        return server.queue.job
+    def idle(self):
+        return not any(job.running for job in server.queue.jobs.values())
 
     used = 59
 
@@ -257,6 +262,14 @@ class Serveur(unittest.TestCase):
             Image.new("RGBA", (8, 8), "red").save(asset / "hero_cut.png")
         return created
 
+    def uncut(self, *names):
+        """Des objets au héros déposé, à détourer, ce qui dure 60 s."""
+        created = self.create(*names)
+        for asset in created:
+            Image.new("RGB", (8, 8), "red").save(asset / "hero.png")
+            (asset / "lent").touch()
+        return created
+
     def compute(self, asset):
         self.order("start", asset, step=1)
         self.wait(lambda: self.question(asset) == "drive")
@@ -265,9 +278,9 @@ class Serveur(unittest.TestCase):
 
     def test_file(self):
         """A attend son héros pendant que B calcule. La file se réordonne, et une réponse tardive ne touche rien."""
-        coffre, hache = self.create("Coffre", "Hache")
-        epee, canon = self.ready("Épée", "Canon")
-        self.assertIsNone(self.job)  # créer et décrire ne lancent rien
+        [coffre] = self.create("Coffre")
+        epee, hache, canon = self.ready("Épée", "Hache", "Canon")
+        self.assertFalse(server.queue.jobs)  # créer et décrire ne lancent rien
         self.order("start", coffre, step=0)
         self.wait(lambda: self.question(coffre) == "hero")
         self.compute(epee)
@@ -277,7 +290,7 @@ class Serveur(unittest.TestCase):
 
         self.post("enqueue", project=self.project, assets=[hache.name, canon.name, coffre.name])  # le dernier n'est pas prêt : ignoré
         self.assertEqual(self.data()["queue"], [hache.name, canon.name])
-        self.assertEqual(self.state(hache), ("queued", "Attend la fin de « Épée »"))
+        self.assertEqual(self.state(hache), ("queued", "Colab occupé par « Épée »"))
         self.assertEqual(self.order("move", canon, before=hache.name), {})
         self.assertIn("a changé", self.order("move", canon, before=epee.name)["error"])  # celui-là calcule déjà
         self.assertEqual(self.data()["queue"], [canon.name, hache.name])
@@ -287,6 +300,8 @@ class Serveur(unittest.TestCase):
             self.assertIn("plus de réponse", self.order(name, asset, **content)["error"])
         self.assertIn("n'existe pas", self.order("hero", coffre, number=3)["error"])  # Flow l'a oubliée
         self.assertEqual(self.order("hero", coffre, number=4), {})
+        self.wait(lambda: self.state(coffre) == ("queued", "Colab occupé par « Épée »"))  # détouré pendant ce temps
+        self.assertTrue((coffre / "hero_cut.png").exists())
         self.assertEqual(self.data()["queue"], [coffre.name, canon.name, hache.name])  # les objets commencés passent devant
         late = {"project": self.project, "asset": coffre.name, "run": old}
         self.assertIn("a changé", self.post("hero", **late, number=1)["error"])
@@ -304,11 +319,66 @@ class Serveur(unittest.TestCase):
         self.assertEqual(self.data()["queue"], [hache.name])
         self.assertEqual((self.shown(coffre)["steps"][1]["finished"], self.shown(coffre)["steps"][1]["url"]), (2, "https://accounts.google.com/accord"))
 
-        self.assertEqual(self.order("hero", coffre, number=2), {})  # nouveau héros : l'ancien est archivé, et l'objet garde la place
+        self.assertEqual(self.order("hero", coffre, number=2), {})  # nouveau héros : l'ancien est archivé, et l'objet rend Colab
         self.assertTrue((coffre / "archives" / "reprise_01" / "hero.png").exists())
         self.assertEqual(card(coffre)["version"], 2)
-        self.wait(lambda: self.question(coffre) == "drive")
-        self.assertEqual((self.shown(coffre)["run"]["hero"], self.data()["queue"]), (2, [hache.name]))
+        self.wait(lambda: self.state(coffre) == ("queued", "Colab occupé par « Hache »"))
+        self.assertEqual((self.shown(coffre)["run"]["hero"], self.data()["queue"]), (2, [coffre.name]))
+
+    def test_outils(self):
+        """Colab, Flow et le détourage servent des objets différents en même temps, chacun un seul. Arrêter l'un ne touche pas les autres."""
+        [epee] = self.ready("Épée")
+        coffre, hache = self.uncut("Coffre", "Hache")
+        lampe, canon = self.create("Lampe", "Canon")
+        (lampe / "deconnecte").touch()
+        self.compute(epee)
+        for asset in (coffre, hache, lampe):
+            self.order("start", asset, step=0)
+        self.wait(lambda: self.question(lampe) == "login")
+        self.order("start", canon, step=0)
+        self.wait(lambda: self.state(canon) == ("queued", "Flow occupé par « Lampe »"))  # ses idées sont faites
+        self.assertTrue((canon / "ideas.json").exists())
+        self.assertEqual([self.state(a)[0] for a in (epee, coffre)], ["running", "running"])
+        self.assertEqual((self.state(hache), self.data()["queue"]), (("queued", "Détourage occupé par « Coffre »"), [canon.name, hache.name]))
+        self.assertFalse(self.data()["paused"])
+
+        self.assertEqual(self.order("stop", coffre), {})
+        self.wait(lambda: self.state(hache)[0] == "running")
+        self.assertEqual([self.state(a)[0] for a in (epee, coffre, lampe)], ["running", "ready", "waiting"])
+        self.assertEqual([(a / "gpu_rendu").exists() for a in (epee, coffre, lampe)], [False, True, False])
+        self.order("stop", epee)
+        self.assertEqual([self.state(a)[0] for a in (epee, hache, lampe)], ["stopped", "running", "waiting"])
+
+        # Trois calculs coupés par un redémarrage : tous arrêtés proprement, et en tête de file.
+        self.order("resume", epee)
+        self.wait(lambda: self.question(epee) == "drive")
+        self.restart()
+        self.assertTrue(all((a / "gpu_rendu").exists() for a in (epee, hache, lampe)))
+        self.assertEqual((set(self.data()["queue"][:3]), self.data()["queue"][3:]), ({epee.name, hache.name, lampe.name}, [canon.name]))
+        time.sleep(0.5)
+        self.assertEqual((server.queue.jobs, self.data()["paused"]), ({}, True))
+        self.post("continue")
+        self.wait(lambda: (self.question(epee), self.question(lampe), self.state(hache)[0]) == ("drive", "login", "running"))
+
+    def test_arret_au_changement_d_outil(self):
+        """Arrêté à l'instant où il change d'outil, un objet ne repart pas."""
+        [coffre] = self.ready("Coffre")
+        for relayed_first in (True, False):
+            with self.subTest(relayed_first):
+                server.queue.allowed.clear()
+                with patch.object(jobs.subprocess, "Popen"), patch.object(jobs.Job, "_listen"), patch.object(jobs.os, "killpg"):
+                    job = server.queue.jobs[coffre.name] = jobs.Job(coffre, "Colab", server.queue)
+                    server.queue._write([coffre.name])
+                    for step in (lambda: job._hear("relay"), job.interrupt)[:: 1 if relayed_first else -1]:
+                        step()
+                self.assertEqual((job.settled, job.stopped, coffre.name in server.queue.allowed), (relayed_first, not relayed_first, relayed_first))
+                if relayed_first:  # la page le montrait encore en cours : Arrêter le retire de la file
+                    job.running = False
+                    job.finished.set()
+                    self.assertEqual(self.order("stop", coffre), {})
+                    self.assertEqual(self.data()["queue"], [])
+                job.running = False
+                job.finished.set()
 
     def test_redemarrage(self):
         """Ni la file, ni les attentes, ni les échecs ne se perdent, et rien ne repart sans l'utilisateur."""
@@ -328,13 +398,13 @@ class Serveur(unittest.TestCase):
         self.assertEqual((self.data()["queue"], self.data()["paused"]), ([epee.name, canon.name], True))  # le calcul coupé garde sa place
         self.assertEqual([self.state(a) for a in (coffre, epee, broken)], [("waiting", "hero"), ("queued", "File en pause"), ("error", "Panne simulée")])
         time.sleep(0.5)
-        self.assertIsNone(self.job)
+        self.assertFalse(server.queue.jobs)
 
         # Un départ demandé n'entraîne pas les autres. L'image oubliée par Flow n'est pas redemandée après la réponse.
         self.order("auto", coffre, step=1, enabled=False)
         self.assertEqual(self.order("hero", coffre, number=1), {})
         self.wait(lambda: self.state(coffre)[0] == "ready")
-        self.wait(lambda: not self.job.running)
+        self.wait(self.idle)
         self.assertFalse((coffre / "proposals" / "03.png").exists())
         self.assertEqual((self.data()["queue"], self.data()["paused"]), ([epee.name, canon.name], True))
 
@@ -354,31 +424,49 @@ class Serveur(unittest.TestCase):
         self.assertIsNone(card(broken)["failed"])
 
     def test_echecs(self):
-        """Un échec, même au départ, laisse passer les suivants. Seul un GPU peut-être resté loué met la file en pause."""
+        """Un échec, même au départ, laisse passer les suivants. Un GPU peut-être resté loué met Colab en pause, et lui seul."""
         nameless, coffre = self.create("Vide", "Coffre")
         blocked, broken, epee = self.ready("Bloqué", "Fêlé", "Épée")
         for asset, name in ((broken, "sans_brut"), (blocked, "google_muet")):
             (asset / name).touch()
         self.order("start", blocked, step=1)
         self.wait(lambda: self.question(blocked) == "drive")
-        self.order("start", nameless, step=0)
-        self.order("edit", nameless, changes={"description": ""})  # vidée pendant l'attente
+        with patch.dict(config.PARALLEL, Gemini=0):
+            self.order("start", nameless, step=0)
+            self.order("edit", nameless, changes={"description": ""})  # vidée pendant l'attente
         for asset in (broken, epee):
             self.order("start", asset, step=1)
+        self.assertEqual(self.state(nameless), ("error", "Décris l'objet avant de démarrer."))
         self.order("drive", blocked)
         self.wait(lambda: self.state(blocked)[0] == "error")
-        self.wait(lambda: not self.job.running)
-        self.assertEqual((self.state(nameless), self.data()["paused"]), (("queued", "File en pause"), True))
-        self.post("continue")
+        self.wait(self.idle)
+        self.order("start", coffre, step=0)
+        self.wait(lambda: self.question(coffre) == "hero")
+        self.order("hero", coffre, number=1)
+        paused = ("queued", "Colab en pause, à vérifier")
+        self.wait(lambda: self.state(coffre) == paused)  # détouré, puis retenu lui aussi
+        self.assertEqual((self.state(broken), self.data()["paused"]), (paused, True))
+        self.order("dequeue", coffre)
+        self.order("resume", blocked)  # relancé par l'utilisateur : il a vérifié
         self.wait(lambda: self.question(broken) == "drive")
-        self.assertEqual(self.state(nameless), ("error", "Décris l'objet avant de démarrer."))
+        self.assertFalse(self.data()["paused"])
         self.order("drive", broken)
         self.wait(lambda: self.question(epee) == "drive")
         self.assertEqual(self.state(broken), ("error", "Pas de raw.glb"))  # rien n'est tenté après
         self.assertNotIn("raw.glb", json.dumps(self.shown(epee)["events"]))
-        self.job.process.kill()
+        server.queue.jobs[epee.name].process.kill()
         self.wait(lambda: self.state(epee)[0] == "error")
         self.assertIn("brutalement", self.state(epee)[1])
+        self.wait(lambda: self.question(blocked) == "drive")
+        self.order("start", coffre, step=1)
+        self.order("drive", blocked)
+        self.wait(lambda: self.state(coffre) == paused)
+        self.post("continue")
+        self.wait(lambda: self.question(coffre) == "drive")
+        with patch("pipeline.tool", return_value=None):  # terminé juste avant une coupure brutale : il quitte la file
+            self.order("start", epee, step=1)
+            self.order("resume", epee)
+        self.assertEqual(self.data()["queue"], [])
 
     def test_vues(self):
         """L'avant et les vues attendent sur le disque ; une repeinte demandée est faite une seule fois."""
@@ -476,7 +564,7 @@ class Serveur(unittest.TestCase):
         self.assertIn("error", self.order("auto", moved / "objets" / coffre.name, step=0, enabled=True))
 
     def test_repartir_d_une_passe(self):
-        """Pendant qu'un autre objet calcule : préparé tout de suite, puis en file, sans toucher à l'autre."""
+        """Pendant qu'un autre objet calcule : préparé et relancé tout de suite, sans toucher à l'autre."""
         [coffre], [epee] = self.create("Coffre"), self.ready("Épée")
         folder = coffre / "rebuild" / "passes" / "001"
         folder.mkdir(parents=True)
@@ -486,8 +574,8 @@ class Serveur(unittest.TestCase):
         self.assertIn("n'existe pas", self.order("restart", coffre, **{"pass": 2, "message": ""})["error"])
         self.assertEqual(self.order("restart", coffre, **{"pass": 1, "message": "Affine"}), {})
         self.assertIn("Affine", (coffre / "rebuild" / "reprise.md").read_text())
-        self.assertEqual((card(coffre)["version"], card(epee)["version"], self.data()["queue"]), (2, 1, [coffre.name]))
-        self.assertEqual((self.job.asset, self.state(epee)[0]), (epee, "running"))
+        self.assertEqual((card(coffre)["version"], card(epee)["version"]), (2, 1))
+        self.assertEqual(self.state(epee)[0], "running")
 
     def test_auto(self):
         """Une étape sans Auto attend, même coupé pendant celle d'avant. Le réactiver ne lance rien, et l'étape demandée part toujours."""
@@ -504,9 +592,9 @@ class Serveur(unittest.TestCase):
         self.wait(lambda: self.question(asset) == "drive")
         self.order("drive", asset)
         self.wait(lambda: steps() == ["done", "done", "ready", "blocked"])
-        self.wait(lambda: not self.job.running)
+        self.wait(self.idle)
         self.order("auto", asset, step=2, enabled=True)
-        self.assertEqual((steps()[2], self.job.running), ("ready", False))
+        self.assertEqual((steps()[2], self.idle()), ("ready", True))
         self.assertNotIn("AGENT", card(asset)["used"])
 
     def test_reglages(self):
@@ -642,7 +730,7 @@ class Serveur(unittest.TestCase):
             page.click(f"[data-a=select-{coffre.name}]")  # déjà affiché : le tiroir se ferme quand même
             expect(page.locator(".library.open")).to_have_count(0)
             page.set_viewport_size({"width": 1440, "height": 900})
-            self.assertIsNone(self.job)
+            self.assertFalse(server.queue.jobs)
             untouched = (epee / "objet.json").read_bytes()
 
             # Fermer, rouvrir : tout est retrouvé.
@@ -679,18 +767,18 @@ class Serveur(unittest.TestCase):
             pill("En cours")
 
             # Deux autres en file, par lot, puis réordonnés dans Suivi.
-            canon, hache = self.create("Canon", "Hache")
+            [canon, bouclier], [hache] = self.ready("Canon", "Bouclier"), self.create("Hache")
             page.click("[data-a=selection]")
-            for asset in (canon, hache, coffre):
+            for asset in (canon, bouclier, coffre):
                 page.click(f"[data-a=mark-{asset.name}]")
             page.click("[data-a=batch]")
             expect(page.locator("dialog")).to_contain_text("2 prêts")
             page.click("dialog [data-a=enqueue]")
             expect(page.locator(".workGroup.queued .work")).to_have_count(2)
-            expect(page.locator(".workGroup.queued")).to_contain_text("Attend la fin de « Épée »")
-            page.click(f"[data-a=up-{hache.name}]")
-            expect(page.locator(".workGroup.queued .work").first).to_contain_text("Hache")
-            page.click(f"[data-a=removeQueue-{hache.name}]")
+            expect(page.locator(".workGroup.queued")).to_contain_text("Colab occupé par « Épée »")
+            page.click(f"[data-a=up-{bouclier.name}]")
+            expect(page.locator(".workGroup.queued .work").first).to_contain_text("Bouclier")
+            page.click(f"[data-a=removeQueue-{bouclier.name}]")
             expect(page.locator(".workGroup.queued .work")).to_have_count(1)
             sections = "[...document.querySelectorAll('.workGroup')].map(g => [g.className.split(' ')[1], g.querySelector('.job').title])"
             self.assertEqual(page.evaluate(sections), [["waiting", "Coffre"], ["running", "Épée"], ["queued", "Canon"]])
@@ -708,6 +796,7 @@ class Serveur(unittest.TestCase):
             page.click(f"[data-a=decide-{canon.name}]")  # le suivant est parti seul
             page.click("dialog [data-a=close] >> nth=0")
             self.assertEqual(self.state(epee)[0], "stopped")
+            self.order("stop", canon)  # il rend Colab
             untouched = (epee / "objet.json").read_bytes()
             page.click(f"[data-a=decide-{coffre.name}]")
             expect(page.locator("dialog")).to_contain_text("Idée <b>4</b>")  # affiché tel quel
@@ -719,7 +808,7 @@ class Serveur(unittest.TestCase):
             pill("Prête")
             self.assertEqual(page.evaluate("liveStep()"), 1)
 
-            # Arrêter pendant le calcul, puis reprendre.
+            # Arrêter pendant le calcul, puis reprendre. Pendant ce temps, Bouclier est détouré : ni l'un ni l'autre ne s'en ressent.
             page.click("[data-a=start-1]")
             pill("À valider")
             answer()
@@ -727,12 +816,23 @@ class Serveur(unittest.TestCase):
             page.click("dialog [data-a=reply-drive]")
             pill("En cours")
             expect(page.locator("footer")).to_contain_text("TRELLIS.2 calcule")
-            page.click(".live [data-a=stop]")
-            page.click("dialog [data-a=halt]")
-            pill("Arrêtée")
+            (bouclier / "hero_cut.png").rename(bouclier / "hero.png")
+            (bouclier / "lent").touch()
             page.evaluate("location.hash = 'suivi'")
-            expect(page.locator(".workGroup.waiting")).to_contain_text("Canon")
+            running = page.locator(".workGroup.running .work")
+            for stopped, other in ((bouclier, coffre), (coffre, bouclier)):
+                self.order("start", bouclier, step=0)
+                expect(running).to_have_count(2)
+                expect(page.locator(".workGroup.running")).to_contain_text("Détourage")
+                expect(page.locator(".workGroup.running")).to_contain_text("TRELLIS.2")
+                page.click(f"[data-a=haltAsk-{stopped.name}]")
+                page.click("dialog [data-a=halt]")
+                expect(running).to_have_count(1)
+                self.assertEqual((self.state(stopped)[0] in ("ready", "stopped"), self.state(other)[0]), (True, "running"))
+            self.order("stop", bouclier)
             page.evaluate("location.hash = 'pipeline'")
+            page.evaluate("slug => selectObject(slug)", coffre.name)
+            pill("Arrêtée")
             self.assertTrue((coffre / "gpu_rendu").exists())
             (coffre / "vite").touch()
             page.click(".live [data-a=resume]")
@@ -782,7 +882,7 @@ class Serveur(unittest.TestCase):
             page.click("dialog .primary")
             expect(page.locator("dialog")).to_be_hidden()
             self.assertEqual(len(projects.roots()), 2)
-            expect(page.locator(".objectRow")).to_have_count(4)
+            expect(page.locator(".objectRow")).to_have_count(5)
             self.assertNotEqual(page.evaluate("data.project"), self.project)
 
             for screen in ("suivi", "atelier", "pipeline"):
@@ -797,7 +897,7 @@ class Serveur(unittest.TestCase):
             expect(page.locator("#toast")).to_contain_text("introuvable")
             expect(page.locator("dialog [name=blender]")).to_have_value(config.BLENDER)
             page.click("dialog [data-a=close] >> nth=0")
-            page.click(".objectRow >> nth=3 >> .asset")
+            page.click(".objectRow >> nth=4 >> .asset")
             expect(page.locator("h1")).to_have_text("Hache")
             port = self.http.server_port
             self.http.shutdown()
@@ -809,7 +909,7 @@ class Serveur(unittest.TestCase):
             self.addCleanup(self.http.server_close)
             self.addCleanup(self.http.shutdown)
             expect(page.locator("#saveStatus")).to_have_text("Enregistré")
-            self.assertEqual(card(projects.assets_in(copy)[3])["description"], "Une hache courte")
+            self.assertEqual(card(projects.assets_in(copy)[4])["description"], "Une hache courte")
             self.assertEqual(errors, [])
             browser.close()
 

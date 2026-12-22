@@ -17,7 +17,7 @@ const MOMENTS = {
  long:'Titre très long', twins:'Deux titres identiques', missing:'Image absente', bare:'Aucune référence',
  login:'Connexion à Flow', drive:'Accès à Drive', front:'Avant de l’objet', paint:'Peinture des vues', exceptions:'Vues à corriger', rebuild:'Reconstruction',
 }
-let moment = 'multi', serial=0, draining=false // draining : la file avance, un objet à la fois
+let moment = 'multi', serial=0, draining=false // draining : la file avance
 const timers = new Map()
 const interrupted = new Map()
 const states = {
@@ -26,7 +26,15 @@ const states = {
  stopping:[1,'stopping',3], front:[2,'waiting',1,'front'], paint:[2,'running',2], views:[2,'waiting',3,'views'],
  error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
 }
-const REASONS=['Attend Flow','Attend le GPU Colab','Attend Blender','Attend l’agent']
+// Comme TOOLS (pipeline.py) et PARALLEL (config.py), sans Gemini : ici, les idées et les images ne font qu’un.
+const PARALLEL={Flow:1,'Détourage':1,Colab:1,Blender:3,Agent:1}
+const tool=a=>[a.run.hero?'Détourage':'Flow','Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
+const users=a=>data.assets.filter(b=>b!==a&&busy(b)&&tool(b)===tool(a))
+const free=a=>users(a).length<PARALLEL[tool(a)]
+function reason(a){
+ if(data.paused)return 'File en pause'
+ return tool(a)+' occupé'+(free(a)?'':' par '+users(a).map(b=>`« ${b.name} »`).join(', '))
+}
 function log(a,text,tool='Démo',level){
  a.events.unshift({time:new Date().toLocaleTimeString('fr-FR'),text,tool,level})
 }
@@ -42,7 +50,7 @@ function stage(a,i,status,finished=0,question){
  const s=a.steps[i]
  Object.assign(s,{status,finished,question})
  if(status==='queued'){
-   s.reason=data.paused?'File en pause':REASONS[i]
+   s.reason=reason(a)
    data.queue.push(a.slug)
  }
  if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
@@ -138,6 +146,7 @@ function finish(a,i){
  if(next<i)return
  stage(a,next,'ready')
  if(a.auto[next])start(a)
+ if(runStatus(a)==='queued')data.queue.unshift(data.queue.pop()) // déjà commencé : devant les autres
 }
 function compute(a,i,op){
  stage(a,i,'running',op)
@@ -158,11 +167,16 @@ function compute(a,i,op){
  },5000)
 }
 function advance(){
- while(draining&&data.queue.length&&!data.assets.some(busy))start(findAsset(data.queue.shift()))
+ for(const a of data.queue.map(findAsset)){
+  if(draining&&free(a)){
+   data.queue=data.queue.filter(id=>id!==a.slug)
+   start(a)
+  }else a.steps[liveStep(a)].reason=reason(a)
+ }
 }
 function start(a){
  const i=liveStep(a)
- if(draining&&data.assets.some(b=>b!==a&&busy(b)))return stage(a,i,'queued')
+ if(draining&&!free(a))return stage(a,i,'queued')
  a.run.id++
  log(a,'Démarrage · '+a.steps[i].name)
  if(i===0){
@@ -170,7 +184,7 @@ function start(a){
    stage(a,0,'running')
    later(a,()=>{addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},1500)
  }else if(i===1)stage(a,1,'waiting',2,'drive')
- else if(i===2)stage(a,2,'waiting',1,'front')
+ else if(i===2)a.run.front?compute(a,2,2):stage(a,2,'waiting',1,'front')
  else {a.run.agent=a.settings.agent;compute(a,3,0)}
 }
 function unqueue(a){
@@ -276,7 +290,6 @@ const replies={
  continue(){
   data.paused=false
   draining=true
-  for(const a of data.queue.map(findAsset))a.steps[liveStep(a)].reason=REASONS[liveStep(a)]
  },
  // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
  login(a){addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},
@@ -325,7 +338,7 @@ const replies={
   finish(a,1)
  },
  // front : view est la clé du rendu d’argile.
- front(a,{view}){a.run.front=view;compute(a,2,2)},
+ front(a,{view}){a.run.front=view;start(a)},
  // views : keep associe face et indice d’essai, redo liste les faces à repeindre explicitement.
  views(a,{keep,redo}){
   for(const v of a.views){

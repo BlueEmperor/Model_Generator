@@ -7,7 +7,7 @@
 ## Les trois écrans
 
 - **Pipeline** — À gauche, la bibliothèque du projet : dossiers, variantes, recherche, sélection multiple et corbeille. Au centre, les quatre étapes de l’objet. Chaque carte porte ses réglages, son aide, son interrupteur **Auto** et une seule action principale. Le reste est dans le menu `⋯`.
-- **Suivi** — Tous les projets : ce qui attend ta décision, ce qui calcule, la file à réordonner, les échecs et les travaux terminés. Le badge du bandeau compte les décisions et les échecs. L’ancienne adresse `#graphe` y mène. Après un redémarrage, la file attend **Reprendre la file**. Les notifications s’activent dans les réglages de la machine, tant que la page reste ouverte.
+- **Suivi** — Tous les projets : ce qui attend ta décision, ce qui calcule, la file à réordonner, les échecs et les travaux terminés. Un objet en file dit quel outil il attend et qui s’en sert. Le badge du bandeau compte les décisions et les échecs. L’ancienne adresse `#graphe` y mène. Après un redémarrage, la file attend **Reprendre la file**. Les notifications s’activent dans les réglages de la machine, tant que la page reste ouverte.
 - **Atelier** — Comparer une passe à une référence avec le curseur, repartir d’une passe, ou **Comparer** deux résultats côte à côte, avec caméras liées si les deux modèles existent.
 
 ## Préparer et lancer un objet

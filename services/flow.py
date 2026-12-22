@@ -3,6 +3,7 @@
 Pas de `locator.click()`, qui ramène la fenêtre devant : `dispatch_event("click")` partout, sauf pour importer un fichier.
 """
 
+import fcntl
 import io
 import itertools
 import os
@@ -35,10 +36,11 @@ OVERLAY = ".cdk-overlay-container"
 @contextmanager
 def open_page() -> Iterator[Page]:
     """Un onglet Flow connecté au compte Google, dans une fenêtre réduite, fermé à la fin."""
-    _start_chrome()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(CDP)
-        page = _new_tab(browser)
+        with open(__file__) as lock:  # deux objets qui ouvrent un onglet au même instant se prendraient celui de l'autre
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _start_chrome()
+            page = _new_tab(playwright.chromium.connect_over_cdp(CDP))
         try:
             yield page
         finally:

@@ -16,6 +16,11 @@ from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, 
 
 # Dans l'ordre, par étape de la page. Celles qui sont déjà faites sont sautées.
 STEPS = [[ideas, heroes, pick, cutout], [trellis], [clay, views, pick_views, grid], [rebuild]]
+# L'outil dont se sert chaque opération : config.PARALLEL limite le nombre d'objets sur chacun. Les choix suivent Flow, qui peut repeindre une vue.
+TOOLS = {
+    ideas: "Gemini", heroes: "Flow", pick: "Flow", cutout: "Détourage", trellis: "Colab",
+    clay: "Blender", views: "Flow", pick_views: "Flow", grid: "Blender", rebuild: "Agent",
+}
 # Ce que produit chacune des quatre étapes de la page.
 PRODUCTS = [["ideas.json", "proposals", "hero.png", "hero_cut.png", "request.json"], ["drive.json", "trellis"], ["views"], ["rebuild.tmp", "rebuild"]]
 
@@ -60,12 +65,19 @@ def current(asset: Path) -> int | None:
     return next((n for n, steps in enumerate(STEPS) if not all(step.done(asset) for step in steps)), None)
 
 
+def tool(asset: Path) -> str | None:
+    """L'outil qu'il faut à l'objet maintenant ; None s'il est terminé."""
+    return next((TOOLS[step] for steps in STEPS for step in steps if not step.done(asset)), None)
+
+
 def run(asset: Path) -> None:
-    """Jusqu'au bout, ou jusqu'à une étape de la page dont Auto est coupé. link.Waiting : jusqu'à une question."""
-    number = current(asset)
+    """Tant que le même outil sert, ou jusqu'à une étape de la page dont Auto est coupé. link.Waiting : jusqu'à une question."""
+    number, mine = current(asset), tool(asset)
     while number is not None:
         for step in STEPS[number]:
             if not step.done(asset):
+                if TOOLS[step] != mine:
+                    return link.relay() if tool(asset) != mine else None  # sinon l'étape d'avant n'a pas abouti, et elle a dit pourquoi
                 link.step(step.__name__.removeprefix("steps."))
                 step.run([asset])
         before, number = number, current(asset)

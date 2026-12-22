@@ -4,10 +4,12 @@ import base64
 import io
 import json
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
@@ -18,6 +20,8 @@ import projects
 import settings
 from services import flow
 from steps import cutout, heroes, ideas, pick
+
+REAL_OPEN_PAGE = flow.open_page  # remplacée dans tous les tests
 
 
 def fake_ask(subject, count, already_proposed):
@@ -160,6 +164,25 @@ class Etape1(unittest.TestCase):
         self.assertEqual({p.name for p in (asset / "archives" / "reprise_02").iterdir()}, {*everything, "reglages.json"})  # la demande aussi : la suivante part de la fiche
         self.assertEqual(json.loads((asset / "archives/reprise_02/reglages.json").read_text()), {"AGENT": "claude"})
         self.assertEqual({p.name for p in asset.iterdir()}, {"archives", "objet.json"})
+
+    def test_onglets_l_un_apres_l_autre(self):
+        """Deux objets qui ouvrent un onglet au même instant se prendraient celui de l'autre."""
+        opening, most = [], []
+
+        def new_tab(_browser):
+            opening.append(1)
+            most.append(len(opening))
+            time.sleep(0.1)
+            opening.pop()
+            return MagicMock()
+
+        with patch.object(flow, "sync_playwright"), patch.object(flow, "_start_chrome"), patch.object(flow, "_new_tab", new_tab):
+            threads = [threading.Thread(target=REAL_OPEN_PAGE().__enter__) for _ in range(3)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(most, [1, 1, 1])
 
 
 if __name__ == "__main__":

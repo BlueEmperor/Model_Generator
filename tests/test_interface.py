@@ -343,7 +343,7 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.errors, [])
 
     def test_file_en_pause(self):
-        """Après un redémarrage, rien ne part avant « Reprendre la file ». Ensuite, un seul calcul à la fois."""
+        """Après un redémarrage, rien ne part avant « Reprendre la file ». Ensuite, chaque outil sert un objet à la fois."""
         page = self.page
         page.clock.install()
         self.open("paused", "suivi")
@@ -353,11 +353,15 @@ class Interface(unittest.TestCase):
         self.assertIn("File en pause", page.inner_text(".workGroup.queued"))
         page.click("[data-a=continue]")
         self.assertEqual(page.locator("[data-a=continue]").count(), 0)
-        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "queued", "error"])  # Drive retient la place
+        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "running", "error"])  # Drive retient Colab, pas Flow
         page.evaluate("command('drive', {}, data.assets[1])")
-        self.assertEqual(page.evaluate(states), ["waiting", "running", "queued", "error"])
-        page.clock.run_for(3500)
-        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "running", "error"])  # l'avant, lui, la libère
+        self.assertEqual(page.evaluate(states), ["waiting", "running", "running", "error"])
+        page.evaluate("command('hero', { number: 1 }, data.assets[0])")
+        page.clock.run_for(2000)
+        self.assertEqual(page.evaluate(states), ["queued", "running", "waiting", "error"])  # détouré, il attend Colab
+        self.assertIn("Colab occupé par « Canon léger »", page.inner_text(".workGroup.queued"))
+        page.clock.run_for(1500)
+        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "waiting", "error"])  # l'avant de Canon libère Blender, Coffre a Colab
         self.assertEqual(self.errors, [])
 
     def test_erreur(self):

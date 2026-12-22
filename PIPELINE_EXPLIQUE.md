@@ -4,7 +4,7 @@ On part d'une idée en mots et on arrive à un modèle 3D propre.
 
 ## 0. Le lancement
 
-Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Clique sur **Nouvel objet** et donne-lui un titre. Dans **Héros 2D**, décris-le, ajoute des références si tu en as, vérifie les [réglages](interface/README.md), puis clique sur **Démarrer**. Les étapes suivantes s'enchaînent si leur **Auto** est actif. Un seul objet calcule à la fois ; les autres attendent dans la file, que tu ordonnes dans **Suivi**.
+Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Clique sur **Nouvel objet** et donne-lui un titre. Dans **Héros 2D**, décris-le, ajoute des références si tu en as, vérifie les [réglages](interface/README.md), puis clique sur **Démarrer**. Les étapes suivantes s'enchaînent si leur **Auto** est actif. Plusieurs objets avancent en même temps, tant qu'ils n'ont pas besoin du même outil : l'un calcule sur Colab pendant qu'un autre est détouré. Les autres attendent dans la file, que tu ordonnes dans **Suivi** ; chaque ligne dit quel outil est occupé, et par qui.
 
 Tes objets sont rangés dans des **projets** : un dossier où tu veux sur ton disque, avec tout le travail dedans. Chaque objet y garde sa description et ses réglages.
 

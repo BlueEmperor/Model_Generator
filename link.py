@@ -27,8 +27,13 @@ def pause() -> None:
     _send("pause")
 
 
+def relay() -> None:
+    """La suite demande un autre outil : l'objet libère le sien et retourne dans la file."""
+    _send("relay")
+
+
 def hold() -> None:
-    """Rien d'autre ne doit partir avant que l'utilisateur ait vérifié."""
+    """Aucun autre objet ne doit se servir du même outil avant que l'utilisateur ait vérifié."""
     _send("hold")
 
 
@@ -44,13 +49,13 @@ def answer(name: str, asset: Path) -> dict | None:
 
 
 def ask(name: str, **details) -> None:
-    """Pose une question et libère la place : la page peut y répondre dans une heure, ou après un redémarrage."""
+    """Pose une question et libère l'outil : la page peut y répondre dans une heure, ou après un redémarrage."""
     _send("ask", question={"name": name, **details})
     raise Waiting
 
 
 def waiting(name: str | None, **details) -> None:
-    """Affiche une question qui retient la place, ou la retire (None) : une session ouverte dépend de sa réponse."""
+    """Affiche une question qui retient l'outil, ou la retire (None) : une session ouverte dépend de sa réponse."""
     _send("question", question=name and {"name": name, **details})
 
 

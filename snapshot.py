@@ -39,7 +39,7 @@ def snapshot(project: str, slug: str, queue) -> dict:
         "agents": {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()},
         "machine": settings.machine(),
         "projects": [_project(id, root, id in roots) for id, root in projects.known().items()],
-        "project": project, "assets": [], "asset": None, "queue": waiting, "paused": any(name not in queue.allowed for name in waiting), "limits": {},
+        "project": project, "assets": [], "asset": None, "queue": waiting, "paused": any(asset.name in waiting and queue.paused(asset) for _, asset in everything), "limits": {},
     }
     seen = {}
     for id, asset in everything:
@@ -84,7 +84,7 @@ def _details(asset: Path, queue, line: dict) -> dict:
     report = asset / "rebuild" / "report.md"
     agent = about["used"].get("AGENT")
     addresses = _addresses(asset, pictures)
-    job = queue.job if queue.job and queue.job.asset == asset else None
+    job = queue.jobs.get(asset.name)
     series, heroes = _heroes(asset, request, addresses)
     return {
         "description": about["description"],
@@ -157,8 +157,8 @@ def live(asset: Path, queue) -> tuple[int | None, str]:
     number, about = pipeline.current(asset), card(asset)
     if number is None:
         return None, "done"
-    if asset == queue.active():
-        return number, "stopping" if queue.job.stopped else "waiting" if queue.job.question else "running"
+    if job := queue.running(asset.name):
+        return number, "stopping" if job.stopped else "waiting" if job.question else "running"
     if asset.name in queue.waiting():
         return number, "queued"
     for name, status in (("failed", "error"), ("question", "waiting")):
@@ -189,9 +189,9 @@ def _steps(asset: Path, queue) -> list[dict]:
             if status == "waiting":
                 step |= {"question": question["name"], "url": question.get("url")}
             elif status == "running":
-                step["summary"] = queue.job.latest
+                step["summary"] = queue.jobs[asset.name].latest
             elif status == "queued":
-                step["reason"] = queue.reason(asset.name)
+                step["reason"] = queue.reason(asset)
             elif status == "error":
                 step["message"] = (card(asset).get("failed") or {}).get("message", "")  # il a pu repartir entre deux lignes
         steps.append(step)
@@ -201,7 +201,7 @@ def _steps(asset: Path, queue) -> list[dict]:
 def _finished(number: int, modules: int, asset: Path, queue, passes: int) -> int:
     """Le nombre de tâches faites, dans une étape qui n'est pas terminée."""
     if number == 1:
-        return queue.job.task if asset == queue.active() and queue.job.step == "trellis" else 0
+        return job.task if (job := queue.running(asset.name)) and job.step == "trellis" else 0
     if number == 2:  # l'argile compte deux tâches : le rendu, puis l'avant
         return modules + 1 if modules else int((asset / "views" / "cameras.tmp").is_file())
     if number == 3:

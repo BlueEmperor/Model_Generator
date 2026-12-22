@@ -1,4 +1,4 @@
-"""La file des objets à calculer, et le calcul en cours. Un seul à la fois : deux partageraient la session Colab et l'onglet Flow."""
+"""La file des objets à calculer, et les calculs en cours. Chaque outil n'en sert que quelques-uns à la fois (config.PARALLEL)."""
 
 import os
 import signal
@@ -21,13 +21,14 @@ STOP_MAX_WAIT_S = 180  # rendre le GPU prend une dizaine de secondes
 
 
 class Job:
-    """Un objet, dans un processus à part : jusqu'au bout, ou jusqu'à ce qu'il attende l'utilisateur."""
+    """Un objet et l'outil dont il se sert, dans un processus à part : jusqu'à ce qu'il lui en faille un autre, ou qu'il attende l'utilisateur."""
 
-    def __init__(self, asset: Path, queue: Queue):
-        self.asset, self.queue = asset, queue
+    def __init__(self, asset: Path, tool: str, queue: Queue):
+        self.asset, self.tool, self.queue = asset, tool, queue
         self.running, self.stopped = True, False
-        self.settled = False  # il attend l'utilisateur, seul son processus reste à fermer
-        self.step, self.task, self.question = None, 0, None  # `question` : celle qui retient la place (Drive, connexion à Flow)
+        self.settled = False  # il attend l'utilisateur ou un autre outil, seul son processus reste à fermer
+        self.deciding = threading.Lock()  # un arrêt demandé juste avant un changement d'outil doit l'empêcher
+        self.step, self.task, self.question = None, 0, None  # `question` : celle qui retient l'outil (Drive, connexion à Flow)
         self.latest, self.problems = "Démarrage", {}  # le dernier message, et le dernier de chaque niveau
         self.started, self.ended = time.time(), None
         self.finished = threading.Event()
@@ -71,12 +72,17 @@ class Job:
                 self._settle()
             case "pause":
                 self._settle()
+            case "relay":
+                with self.deciding:
+                    if not self.stopped:
+                        self.queue.allowed.add(self.asset.name)  # il garde sa place dans la file, devant ceux qui n'ont pas commencé
+                        self.settled = True
             case "hold":
-                self.queue.hold()
+                self.queue.held = self.tool
 
     def _settle(self) -> None:
-        self.settled = True
         self.queue.leave(self.asset)
+        self.settled = True
 
     def record(self, tool: str, text: str, level: str | None = None) -> None:
         self.latest = self.problems[level] = text
@@ -94,13 +100,15 @@ class Job:
 
     def interrupt(self) -> None:
         """Comme Ctrl+C : la pipeline rend le GPU avant de finir. Jamais SIGTERM, qui sauterait cette étape."""
-        if self.running and not self.stopped and not self.settled:
+        with self.deciding:
+            if not self.running or self.stopped or self.settled:
+                return
             self.stopped = True
-            self.record("Pipeline", "Arrêt demandé")
-            try:
-                os.killpg(self.process.pid, signal.SIGINT)
-            except ProcessLookupError:  # elle vient de finir
-                pass
+        self.record("Pipeline", "Arrêt demandé")
+        try:
+            os.killpg(self.process.pid, signal.SIGINT)
+        except ProcessLookupError:  # elle vient de finir
+            pass
 
     def wait(self) -> None:
         if not self.finished.wait(STOP_MAX_WAIT_S):
@@ -108,7 +116,7 @@ class Job:
 
 
 class Queue:
-    """L'ordre est sur le disque, le calcul en cours en tête : coupé par un redémarrage, il y est encore.
+    """L'ordre est sur le disque, les calculs en cours en tête : coupés par un redémarrage, ils y sont encore.
 
     Rien ne part sans l'accord de l'utilisateur, donné en mémoire seulement : après un redémarrage, la file attend.
     """
@@ -117,7 +125,8 @@ class Queue:
         self.lock = threading.Lock()  # un ordre, ou un départ, à la fois
         self.names = projects.queue()  # remplacée, jamais modifiée : la page la lit pendant ce temps
         self.allowed = set()
-        self.job = None  # le calcul en cours, ou le dernier
+        self.held = None  # l'outil dont plus personne ne doit se servir avant une vérification de l'utilisateur
+        self.jobs = {}  # le calcul en cours de chaque objet, ou son dernier
         self.closing = False
         self.events = deque(maxlen=500)  # du plus récent au plus ancien
 
@@ -126,36 +135,59 @@ class Queue:
 
     # --- Ce que la page montre ---
 
-    def active(self) -> Path | None:
-        """L'objet qui calcule."""
-        job = self.job
-        return job.asset if job and job.running and not job.settled else None
+    def running(self, name: str) -> Job | None:
+        """Le calcul en cours de cet objet."""
+        job = self.jobs.get(name)
+        return job if job and job.running and not job.settled else None
+
+    def active(self) -> list[Path]:
+        """Les objets qui calculent."""
+        return [job.asset for name, job in list(self.jobs.items()) if self.running(name)]
 
     def waiting(self) -> list[str]:
         """Les suivants, dans l'ordre."""
-        job = self.job
-        return [name for name in self.names if not (job and job.running and name == job.asset.name)]
+        return [name for name in self.names if not self.running(name)]
 
-    def reason(self, name: str) -> str:
-        if name not in self.allowed:
+    def paused(self, asset: Path) -> bool:
+        """Vrai s'il lui faut l'accord de l'utilisateur, et pas seulement son tour."""
+        return asset.name not in self.allowed or self._held(asset)
+
+    def reason(self, asset: Path) -> str:
+        if asset.name not in self.allowed:
             return "File en pause"
-        return f"Attend la fin de « {title(active)} »" if (active := self.active()) else "Va démarrer"
+        if self._held(asset):
+            return f"{self.held} en pause, à vérifier"
+        tool = pipeline.tool(asset)
+        users = self._users(tool)
+        return f"{tool} occupé par {', '.join(f'« {title(user)} »' for user in users)}" if len(users) >= config.PARALLEL[tool] else "Va démarrer"
 
     def question(self, asset: Path) -> dict | None:
-        return self.job.question if asset == self.active() else card(asset).get("question")
+        return job.question if (job := self.running(asset.name)) else card(asset).get("question")
+
+    def _held(self, asset: Path) -> bool:
+        try:
+            return self.held is not None and pipeline.tool(asset) == self.held
+        except (OSError, ValueError, KeyError):  # un fichier abîmé, que snapshot.py signale
+            return False
+
+    def _users(self, tool: str) -> list[Path]:
+        """Ceux qui occupent cet outil, jusqu'à la fermeture de leur processus."""
+        return [job.asset for job in list(self.jobs.values()) if job.running and job.tool == tool]
 
     # --- Les ordres, sous `lock` ---
 
     def add(self, asset: Path, first: bool = False) -> None:
         """Demande une nouvelle exécution : dès maintenant, tout ce qui visait la précédente est refusé."""
-        if self.job and self.job.running and self.job.asset == asset:  # son processus finit de se fermer
-            self.job.wait()
+        if (job := self.jobs.get(asset.name)) and job.running:  # son processus finit de se fermer
+            job.wait()
+        if self._held(asset):  # l'utilisateur relance lui-même un objet sur cet outil : il a vérifié
+            self.held = None
         with projects.writing:
             projects.update(asset, run=card(asset)["run"] + 1, question=None)
             if first or asset.name not in self.names:
                 others = [name for name in self.names if name != asset.name]
-                place = int(bool(self.active())) if first else len(others)  # juste après le calcul en cours, ou à la fin
-                self._write([*others[:place], asset.name, *others[place:]])
+                before = [name for name in others if self.running(name)] if first else others  # juste après les calculs en cours, ou à la fin
+                self._write([*before, asset.name, *(name for name in others if name not in before)])
         self.allowed.add(asset.name)
         self.advance()
 
@@ -174,37 +206,45 @@ class Queue:
         self._write_without(asset)
 
     def resume(self) -> None:
+        self.held = None
         self.allowed.update(self.waiting())
         self.advance()
 
-    def hold(self) -> None:
-        self.allowed.clear()
-
     def close(self) -> None:
-        """Le serveur s'en va : le calcul est arrêté proprement et garde sa place."""
+        """Le serveur s'en va : les calculs sont arrêtés proprement, tous en même temps, et gardent leur place."""
         with self.lock:
             self.closing = True
-        if job := self.job:
+        for job in self.jobs.values():
             job.interrupt()
+        for job in self.jobs.values():
             job.wait()
 
     def advance(self) -> None:
-        """Lance le premier objet autorisé, si la place est libre."""
-        while not self.closing and not (self.job and self.job.running):
-            if not (name := next((name for name in self.names if name in self.allowed), None)):
-                return
-            self.allowed.discard(name)
+        """Dans l'ordre de la file, lance chaque objet autorisé dont l'outil est libre."""
+        for name in [] if self.closing else self.names:
+            if name not in self.allowed or (name in self.jobs and self.jobs[name].running):
+                continue
             try:
                 asset = projects.find(name)
             except ValueError:  # son projet a changé de place : il attend dans la file qu'on le rouvre
+                self.allowed.discard(name)
                 continue
             try:
+                tool = pipeline.tool(asset)
+                if tool is None:  # terminé juste avant une coupure brutale
+                    self.leave(asset)
+                    continue
+                if tool == self.held or len(self._users(tool)) >= config.PARALLEL[tool]:
+                    continue
+                self.allowed.discard(name)
                 pipeline.prepare(asset)
                 projects.update(asset, failed=None)
                 with projects.writing:
-                    self._write([name, *(other for other in self.names if other != name)])
-                self.job = Job(asset, self)
+                    ahead = [other for other in self.names if other == name or self.running(other)]
+                    self._write([*ahead, *(other for other in self.names if other not in ahead)])
+                self.jobs[name] = Job(asset, tool, self)
             except (OSError, ValueError, KeyError) as error:  # les suivants gardent leur chance
+                self.allowed.discard(name)
                 self.record(asset, "Pipeline", str(error), "error")
                 self.leave(asset, str(error))
 

@@ -39,8 +39,8 @@ def act(name: str, content: dict) -> dict:
         projects.select(content["project"], content.get("asset"))
     elif name == "open":
         if content.get("copy"):  # le projet d'origine va changer de dossier ou de nom
-            if asset := queue.active():
-                raise ValueError(f"« {title(asset)} » est en cours de calcul : arrête-le d'abord, ou attends la fin.")
+            if active := queue.active():
+                raise ValueError(f"« {title(active[0])} » est en cours de calcul : arrête-le d'abord, ou attends la fin.")
         return projects.open_folder(content["path"], content.get("copy"))
     elif name == "project" and "name" in content:
         return {"project": projects.create(content["name"])}
@@ -85,10 +85,10 @@ def _change_project(root: Path, content: dict) -> None:
 
 def _free(asset: Path) -> bool:
     """Arrête l'objet s'il calcule, avant de toucher à ses fichiers. Vrai si c'était le cas."""
-    if asset != queue.active():
+    if not (job := queue.running(asset.name)):
         return False
-    queue.job.interrupt()
-    queue.job.wait()
+    job.interrupt()
+    job.wait()
     return True
 
 
@@ -111,9 +111,12 @@ def _resume(asset: Path, _content: dict) -> None:
 
 
 def _stop(asset: Path, _content: dict) -> None:
-    if asset != queue.active():  # la page montrait un calcul déjà fini
+    if job := queue.running(asset.name):
+        job.interrupt()
+    elif asset.name in queue.waiting() and asset.name in queue.jobs:  # entre deux outils : la page le montrait encore en cours
+        queue.remove(asset)
+    else:  # la page montrait un calcul déjà fini
         raise ValueError("Cet objet n'est pas en cours de calcul.")
-    queue.job.interrupt()
 
 
 def _rerun(asset: Path, content: dict) -> None:
@@ -190,9 +193,9 @@ def _asked(asset: Path, name: str) -> None:
 
 
 def _drive(asset: Path, content: dict) -> None:
-    if asset != queue.active():
+    if not (job := queue.running(asset.name)):
         raise ValueError("Cette question n'attend plus de réponse.")
-    queue.job.answer("drive", content)
+    job.answer("drive", content)
 
 
 ASSET_ACTIONS = {
@@ -266,9 +269,9 @@ class Handler(SimpleHTTPRequestHandler):
         content = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)))
         name = self.path.removeprefix("/send/")
         try:
-            job = queue.job
             with queue.lock:
                 answer = act(name, content)
+                job = queue.jobs.get(content.get("asset"))
             if name == "stop":  # sans le verrou : rendre le GPU est long, et la page peut servir pendant ce temps
                 job.wait()
             self._json(answer)
@@ -334,5 +337,5 @@ def serve() -> None:
     finally:
         if queue.active():
             with suppress(OSError):  # le terminal n'existe peut-être plus
-                print("Arrêt du travail en cours, le GPU est rendu s'il y en a un...", flush=True)
+                print("Arrêt des calculs en cours, le GPU est rendu s'il y en a un...", flush=True)
         queue.close()

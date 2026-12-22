@@ -10,6 +10,10 @@ ASSETS_DIR = ROOT / "assets"  # les objets d'avant les projets, seulement lus pa
 PORT = 8765  # de l'interface, sur cette machine seulement
 NOTIFICATIONS = False  # du navigateur, quand un objet attend, échoue ou se termine
 
+# Combien d'objets peuvent se servir du même outil en même temps. Qui se sert de quoi : TOOLS, dans pipeline.py.
+# Flow et agent : 3 est prévu, après un essai réel (voir « Points ouverts » dans notes/avancement.md).
+PARALLEL = {"Gemini": 3, "Flow": 1, "Détourage": 1, "Colab": 1, "Blender": 3, "Agent": 1}
+
 # --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---
 AGY = "agy"
 CHROME = "google-chrome"
