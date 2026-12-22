@@ -4,7 +4,7 @@ Model_Generator_V2 = réécriture propre de ../Model_Generator (abandonné car t
 
 Décisions :
 - Colab lancé par le CLI officiel `google-colab-cli` (uvx, `colab new/drivemount/exec/sessions/stop`), comme l'ancien `flow_3d/colab_gpu.py`. Transfert hero/raw.glb via Drive + rclone (remote `gdrive:`), contrat inbox/<slug>/job.json → outbox/<slug>/trellis2_<res>/.
-- Images : Chrome dédié piloté par CDP + Playwright sur Google Flow (agent Flow, Nano Banana 3). Ça marche ; détails dans notes/flow_client.md.
+- Images : Chrome dédié piloté par CDP + Playwright sur Google Flow (agent Flow, Nano Banana 3). Ça marche ; détails : `git show 9cc0dd4:notes/flow_client.md`.
 - Étape 4 (reconstruction Blender) : agent par défaut = Codex CLI, modèle « Astra 6.3 », effort élevé. Doit rester interchangeable (claude, agy...).
 - Exécution étape par étape pour tous les objets (tous les héros, puis une seule session Colab pour tous, etc.), pas objet par objet.
 - Étape 1 : une nouvelle série s'ajoute aux précédentes (rien n'est effacé, on peut revenir à une ancienne image). Détourage `birefnet-general-lite` : la version complète dépasse les 8 Go de la carte. Style « hard surface » unique, repris de la V1.

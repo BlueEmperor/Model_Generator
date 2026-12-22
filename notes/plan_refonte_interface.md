@@ -273,6 +273,17 @@ Le serveur possède actuellement un seul `Job`, `pipeline.run()` parcourt dix op
 
 Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalités avancées ne doivent pas retarder la correction des commandes de base. Les numéros ci-dessous indiquent un ordre de travail, sans engagement de durée.
 
+### Où on en est (2026-12-22)
+
+- **Lot 0 fait**, sur la branche `refonte-interface`. Le style est d’Astra. Le reprendre tel quel : mêmes composants, même CSS. Lire `interface/README.md` avant de toucher à la page.
+- **Prochain : lot 1.** Il concerne surtout Python. La vraie page ne remarchera qu’au lot 2 ; en attendant, la version utilisable est sur `etapes-1-et-3`.
+- **Contrat à respecter côté serveur** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Chaque action porte `project`, `asset` et `run`, à vérifier avant d’agir. `interface/live.js` est l’ancien lien, à refaire.
+- **Déjà fait dans la démo, à brancher seulement** : Suivi à la place de Graphe (`graph.js` est supprimé), caméras liées dans le visualiseur, création multiple, variantes, Auto, imports du héros et du GLB, règle du seuil de silhouette.
+- **Images** : la démo prête les rendus du Robot guerrier aux autres objets. Dans la vraie page, chaque objet donne ses propres adresses (`media`). Le vérifier par un test, avec deux objets.
+- `test_page` de `tests/test_serveur.py` vise l’ancienne page et échoue. Le réécrire au lot 2, sans le supprimer avant.
+- Les cases de ce plan ne sont pas cochées pour la démo : elles le seront quand la vraie page fera la même chose.
+- Ne pas lancer Flow, Colab ou un agent sans l’accord de l’utilisateur : ils consomment ses quotas. Ne jamais modifier `assets/` : la migration travaille sur une copie.
+
 | Lot | À réaliser | Condition pour passer à la suite |
 |---|---|---|
 | **0 · Valider la navigation** | Dans la démo, montrer un projet vide, Coffre arrêté, une galerie, une erreur et plusieurs objets actifs. Essayer les cartes et le panneau sur écran étroit. | On trouve immédiatement comment créer, reprendre et arrêter. Les options rares restent fermées. |

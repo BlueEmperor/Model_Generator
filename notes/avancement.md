@@ -1,6 +1,6 @@
 # Avancement
 
-À lire au début d'une nouvelle session, avec `PIPELINE_EXPLIQUE.md` (le but), `notes/decisions.md` (les choix techniques) et `notes/flow_client.md`.
+À lire au début d'une nouvelle session, avec `PIPELINE_EXPLIQUE.md` (le but), `notes/decisions.md` (les choix techniques) et, pour la refonte en cours, `notes/plan_refonte_interface.md` (commencer par « Où on en est », section 7). Avant de toucher à `services/flow.py`, lire l’ancienne note sur Flow : `git show 9cc0dd4:notes/flow_client.md`.
 
 ## Fonctionnement du code
 
@@ -38,7 +38,7 @@
 
 - **Refonte en cours (2026-12-22), branche `refonte-interface`** : le lot 0 de `notes/plan_refonte_interface.md` est fait, dans la démo seulement. La vraie page attend le nouveau serveur (lots 1 et suivants), donc `test_page` de `tests/test_serveur.py` échoue sur cette branche. La version qui marche est sur `etapes-1-et-3`.
 - Reprise d'une passe : testée sans vrai agent. Les passes faites avant le 2026-12-22 n'ont pas de copie de `notes.md` ni des critiques : en repartir (sauf de la dernière) fait recommencer les notes.
-- Interface branchée le 2026-12-22, essayée avec une fausse pipeline et un faux CLI Colab seulement (`tests/test_serveur.py`, `tests/test_colab.py` : la VM est rendue même si on arrête pendant qu'elle est louée ou rendue). **Prochaine étape : un parcours réel complet depuis la page**, en surveillant surtout l'accord Drive et l'arrêt pendant le calcul sur Colab.
+- Interface branchée le 2026-12-22, essayée avec une fausse pipeline et un faux CLI Colab seulement (`tests/test_serveur.py`, `tests/test_colab.py` : la VM est rendue même si on arrête pendant qu'elle est louée ou rendue). **Reste à faire : un parcours réel complet depuis la page** (sur `etapes-1-et-3`, ou à la fin de la refonte), en surveillant surtout l'accord Drive et l'arrêt pendant le calcul sur Colab.
 - Déposer à la main un autre `hero_cut.png` sur un objet déjà avancé ne refait pas la suite : passer par « Relancer ici » sur le brut 3D.
 - Étape 4 : le renouvellement des connexions de Codex et d'agy depuis le bac à sable n'a pas été vu. Si un agent se dit déconnecté, se reconnecter (`codex login`, ou la commande d'agy dans `notes/decisions.md`).
 - Les jobs `un_vaisseau_spatial_v01` et `v02`, sur le Drive mais absents de la V2, ont été traités par le notebook le 2026-12-21. Demander à l'utilisateur s'ils sont à lui.

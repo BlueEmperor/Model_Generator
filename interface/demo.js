@@ -352,7 +352,9 @@ function send(name,content={}){
  if(!['edit','settings','machine'].includes(name))render()
 }
 function demoMenu(){
- return `<div class="online row"><i></i>Démo ${listButton('moment','Scénario',moment,Object.entries(MOMENTS).map(([value,text])=>({value,text})),name=>send('scenario',{name}))}</div>`
+ // media/ ne contient que les rendus du Robot guerrier (p2) : les autres objets les empruntent.
+ const a=data.asset,borrowed=a&&!a.group&&a.thumb!=='p2'&&a.steps[1].status==='done'
+ return `<div class="online row"><i></i>Démo ${borrowed?'<span class="borrowed">· Rendus empruntés au Robot guerrier</span> ':''}${listButton('moment','Scénario',moment,Object.entries(MOMENTS).map(([value,text])=>({value,text})),name=>send('scenario',{name}))}</div>`
 }
 async function modelBytes(){
  await loadScript('media/robot.js')

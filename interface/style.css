@@ -1268,6 +1268,7 @@ nav b{border-radius:20px;padding:1px 6px;background:var(--warn);color:var(--ink-
 .tools .icon svg{width:20px;height:20px}
 footer .online{font-weight:550}
 #moment{max-width:230px}
+.borrowed{color:var(--warn)}
 #app:has(.console)>:nth-child(2){margin-bottom:var(--console-height)}
 #toast{max-width:90vw;width:max-content;overflow-wrap:anywhere}
 .entry{gap:10px;grid-template-columns:75px 120px minmax(0,1fr)}
@@ -1521,6 +1522,7 @@ dialog.duo{width:min(94vw,1480px);max-height:96dvh}
  nav a{flex:1}
  footer{gap:6px;padding:0 12px}
  footer .latest,footer .sep,.online i{display:none}
+ .borrowed{font-size:10px;line-height:1.2}
  footer .online{font-size:11px;gap:6px;min-width:0}
  #moment{max-width:44vw}
  .console{bottom:41px}
