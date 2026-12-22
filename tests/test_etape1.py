@@ -17,7 +17,7 @@ import pipeline
 import projects
 import settings
 from services import flow
-from steps import heroes, ideas, pick
+from steps import cutout, heroes, ideas, pick
 
 
 def fake_ask(subject, count, already_proposed):
@@ -121,6 +121,22 @@ class Etape1(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "à la main"):
             pipeline.reset(asset, 0)
         self.assertTrue((asset / "hero_cut.png").exists())
+
+    def test_carte_occupee(self):
+        """La carte graphique manque de mémoire : le détourage se fait sur le processeur."""
+        [asset] = projects.create_assets(self.project, [{"name": "coffre"}], {})
+        Image.new("RGB", (8, 8), "red").save(asset / "hero.png")
+        used = []
+
+        def remove(hero, session, only_mask):
+            used.append(session[0])
+            if session[0].startswith("CUDA"):
+                raise cutout.Fail("Failed to allocate memory")
+            return Image.new("L", hero.size, 255)
+        with patch.object(cutout, "new_session", lambda model, providers: providers), patch.object(cutout, "remove", remove):
+            cutout.run([asset])
+        self.assertEqual(used, ["CUDAExecutionProvider", "CPUExecutionProvider"])
+        self.assertTrue(cutout.done(asset))
 
     def test_reset(self):
         """Refaire une étape archive ses résultats et ceux des suivantes, jamais ceux d'avant."""
