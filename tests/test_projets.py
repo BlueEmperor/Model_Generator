@@ -34,7 +34,8 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: vars(config).update(saved))
         vars(config).update(
             PROJECTS_DIR=self.root / "Mes projets", PROJECTS_FILE=self.root / "projets.json", SETTINGS_FILE=self.root / "reglages.json",
-            AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high",
+            AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high",  # pas les réglages de l'utilisateur
+            PROPOSALS=4, TRELLIS=config.TRELLIS | {"texture_size": 4096},
         )
         silence = patch("builtins.print")
         silence.start()
