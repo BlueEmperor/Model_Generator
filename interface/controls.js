@@ -215,8 +215,8 @@ async function saveSettings(changes,redraw=true){
 /** Ce que Reprendre ne change plus : la demande partie au premier départ, et la taille des rendus déjà orientés. */
 function frozen(i){
  const {series,run,used,steps}=data.asset
- if(DEMO||revision||!['stopped','error'].includes(steps[i].status))return {}
- return [{model:run.imageModel,count:series.at(-1)?.count},{},run.front?{clay:used.clay}:{},{}][i]
+ if(DEMO||revision||!['queued','stopped','error'].includes(steps[i].status))return {}
+ return [run.imageModel?{model:run.imageModel,count:series.at(-1)?.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
 }
 function settingsGrid(i,locked=false){
  const a=data.asset,finished=a.steps[i].status==='done'
@@ -260,7 +260,12 @@ function revisionForm(){
 }
 const controlActions={
  services:machineForm,
- notifications(){saveSettings({notifications:!data.machine.notifications})},
+ async notifications(){
+  const notifications=!data.machine.notifications
+  if(notifications&&!DEMO&&await Notification.requestPermission()!=='granted')return notify('Ton navigateur bloque les notifications de cette page.')
+  command('machine',{changes:{notifications}})
+  if(dialog.matches('.machine'))machineForm()
+ },
  rerun(i){revision={step:+i,settings:{...data.asset.settings}};revisionForm()},
  async again(){if(!await confirmAction('rerun',revision))dialog.close()}, // même si la fenêtre a été redessinée ; sa fermeture oublie `revision`
  validate(){saveSettings({autoViews:!values().autoViews})},

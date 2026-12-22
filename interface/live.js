@@ -1,9 +1,9 @@
 'use strict'
 // La vraie pipeline, derrière server.py. demo.html charge data.js et demo.js à la place de ce fichier.
 const DEMO = false
-const data = { agents: {}, machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], limits: {} }
+const data = { agents: {}, machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, limits: {} }
 // Ce que le serveur ne sait pas encore faire : ces boutons sont cachés. À retirer d'ici, lot par lot.
-const LATER = new Set(['selection', 'mode', 'validate', 'notifications', 'variants', 'seriesInputs', 'importHero', 'importRaw', 'duplicate', 'copyStep', 'sideCopy', 'trash', 'discard'])
+const LATER = new Set(['mode', 'validate', 'variants', 'seriesInputs', 'importHero', 'importRaw', 'duplicate', 'copyStep', 'sideCopy', 'trash', 'discard'])
 
 let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
   loaded = false,
@@ -37,6 +37,7 @@ async function refresh(now = false) {
   const index = next.assets.findIndex((a) => a.slug === next.asset?.slug)
   if (index >= 0) next.assets[index] = next.asset
   const same = loaded && !redraw && text({ ...data, ...next }) === text(data)
+  announce(next)
   Object.assign(data, next)
   shown = { project: data.project, asset: data.asset?.slug ?? '' }
   if (same && !now) return
@@ -44,6 +45,31 @@ async function refresh(now = false) {
   redraw = false
   closeList() // une liste ouverte empêcherait de redessiner
   render()
+}
+let finished = [] // depuis que la page n'est plus regardée : une seule notification pour tout un lot
+addEventListener('focus', () => (finished = []))
+/** Notifie ce qui a changé pendant que la page n'est pas regardée. Le `tag` évite qu'un second onglet le répète. */
+function announce(next) {
+  if (!loaded || !next.machine.notifications || document.hasFocus()) return
+  const state = (a) => [a.run.id, runStatus(a), a.steps[liveStep(a)]?.question].join(' ')
+  const tell = (title, body, asset, tag = `${asset.slug} ${state(asset)}`) => {
+    const notification = new Notification(title, { body, tag })
+    notification.onclick = () => {
+      focus()
+      visit(asset.slug)
+      notification.close()
+    }
+  }
+  for (const asset of next.assets) {
+    const before = findAsset(asset.slug)
+    const status = runStatus(asset)
+    if (!before || state(before) === state(asset)) continue
+    if (['waiting', 'error'].includes(status)) tell(`${STATUS[status].label} · ${asset.name}`, operation(asset), asset)
+    if (status === 'done') {
+      finished.push(asset.name)
+      tell(plural(finished.length, 'objet terminé', 'objets terminés'), finished.join(', '), asset, 'finished')
+    }
+  }
 }
 function connection(works) {
   if (offline === !works) return

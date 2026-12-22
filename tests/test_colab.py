@@ -68,7 +68,7 @@ class Colab(unittest.TestCase):
             pass_fds=[theirs.fileno()], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         theirs.close()
-        questions = 0
+        questions, self.held = 0, False
         while True:
             if stop_at and (folder / stop_at).exists():
                 os.killpg(process.pid, signal.SIGINT)
@@ -76,6 +76,7 @@ class Colab(unittest.TestCase):
             try:
                 if ours.poll(0.02):
                     message = ours.recv()
+                    self.held |= message["kind"] == "hold"
                     if message["kind"] == "question" and message["question"]:
                         self.assertEqual(message["question"]["url"], "https://accounts.google.com/x")
                         questions += 1
@@ -90,6 +91,7 @@ class Colab(unittest.TestCase):
 
     def test_accord(self):
         self.assertEqual(self.run_pipeline()[:2], (0, 1))
+        self.assertFalse(self.held)
 
     def test_gpu_occupes(self):
         """L4 et A100 sont demandés à tour de rôle, une fois chacun."""
@@ -99,6 +101,7 @@ class Colab(unittest.TestCase):
     def test_gpu_sans_reponse(self):
         """Une VM est peut-être louée : ne pas en demander une autre."""
         self.assertEqual(self.run_pipeline(refus=1, message="Allocation request for L4 timed out.")[0], 1)
+        self.assertTrue(self.held)  # ni par l'objet suivant de la file
         self.assertEqual((self.folder / "demandes").read_text().splitlines(), ["L4 0"])
 
     def test_clic_trop_tot(self):

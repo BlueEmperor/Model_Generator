@@ -25,6 +25,8 @@ def run(assets: list[Path]) -> None:
         if a not in ready:
             link.event("Blender", "raw.glb ou héros manquant, objet ignoré", a, "warning")
     for a in ready:
+        if (a / "views" / "cameras.tmp").is_file():  # rendus complets : il ne manque que l'avant
+            continue
         shutil.rmtree(a / "views", ignore_errors=True)  # essais, vues et grilles faits avec une autre orientation
         if not (a / "hero.png").is_file():  # héros déposé déjà détouré : Flow a besoin d'un fond blanc
             with Image.open(a / "hero_cut.png") as image:
@@ -44,8 +46,8 @@ def _render(asset: Path, turn: int) -> None:
 
 def _confirm_front(asset: Path) -> None:
     folder = asset / "views"
-    while (view := link.ask("front", asset).get("view")) not in TURNS:
-        pass
-    if turn := TURNS[view]:
+    if not (answer := link.answer("front", asset)):
+        link.ask("front")
+    if turn := TURNS[answer["view"]]:
         _render(asset, turn)
     (folder / "cameras.tmp").replace(folder / "cameras.json")

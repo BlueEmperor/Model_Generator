@@ -25,7 +25,7 @@ STEPS = [
 ]
 
 
-def snapshot(project: str, slug: str, job) -> dict:
+def snapshot(project: str, slug: str, queue) -> dict:
     """`project`, `slug` : ce que la page affiche ; vides ou disparus, la dernière sélection, sinon le premier objet du projet."""
     roots, saved = projects.roots(), projects.selection()
     everything = [(id, asset) for id, root in roots.items() for asset in projects.assets_in(root)]
@@ -34,20 +34,21 @@ def snapshot(project: str, slug: str, job) -> dict:
     project = owners.get(slug) or next((id for id in (project, saved["project"], *roots) if id in roots), "")
     shown = slug if slug in owners else next((asset.name for id, asset in everything if id == project), None)
 
+    waiting = [name for name in queue.waiting() if name in owners]  # sans ceux dont le projet a disparu
     data = {
         "agents": {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()},
         "machine": settings.machine(),
         "projects": [_project(id, root, id in roots) for id, root in projects.known().items()],
-        "project": project, "assets": [], "asset": None, "queue": [], "limits": {},
+        "project": project, "assets": [], "asset": None, "queue": waiting, "paused": any(name not in queue.allowed for name in waiting), "limits": {},
     }
     seen = {}
     for id, asset in everything:
         try:
             if seen.setdefault(asset.name, asset) != asset:  # dossier copié à la main dans un autre projet
                 raise ValueError(f"il a le même identifiant que {seen[asset.name]}. Renomme ce dossier-ci pour en faire un objet à part")
-            line = _line(asset, id, job)
+            line = _line(asset, id, queue)
             if asset.name == shown:
-                data["asset"] = line | _details(asset, job, line)
+                data["asset"] = line | _details(asset, queue, line)
         except (ValueError, KeyError, TypeError, OSError) as error:  # un fichier abîmé ne doit pas cacher les autres objets
             line = _unreadable(asset, id, error)
             if asset.name == shown and not data["asset"]:
@@ -63,7 +64,7 @@ def _project(id: str, root: Path, present: bool) -> dict:
     return {"id": id, "name": about.get("name", root.name), "folders": about.get("folders", []), "path": str(root), "output": about.get("output", ""), "missing": False}
 
 
-def _line(asset: Path, project: str, job) -> dict:
+def _line(asset: Path, project: str, queue) -> dict:
     """Ce que la bibliothèque et Suivi montrent d'un objet."""
     about, chosen = card(asset), load_json(asset / "request.json").get("chosen")
     thumb = f"p{chosen}" if chosen and (asset / "proposals" / f"{chosen:02d}.png").is_file() else "hero" if _hero(asset) else None
@@ -71,11 +72,11 @@ def _line(asset: Path, project: str, job) -> dict:
         "slug": asset.name, "name": title(asset), "project": project, "folder": about["folder"], "parent": about["parent"],
         "group": False, "trashed": False, "thumb": thumb, "missing": [], "media": _addresses(asset, [thumb] if thumb else []),
         "version": about["version"], "auto": about["auto"], "run": {"id": about["run"], "pass": len(check.passes(asset))},
-        "steps": _steps(asset, job),
+        "steps": _steps(asset, queue),
     }
 
 
-def _details(asset: Path, job, line: dict) -> dict:
+def _details(asset: Path, queue, line: dict) -> dict:
     """Le reste, pour le seul objet affiché."""
     about, request, result, pictures, passes = card(asset), load_json(asset / "request.json"), _result(asset), media(asset), _passes(asset)
     camera = load_json(asset / "views" / "cameras.json")
@@ -83,6 +84,7 @@ def _details(asset: Path, job, line: dict) -> dict:
     report = asset / "rebuild" / "report.md"
     agent = about["used"].get("AGENT")
     addresses = _addresses(asset, pictures)
+    job = queue.job if queue.job and queue.job.asset == asset else None
     series, heroes = _heroes(asset, request, addresses)
     return {
         "description": about["description"],
@@ -97,14 +99,14 @@ def _details(asset: Path, job, line: dict) -> dict:
             "agent": settings.AGENTS[agent] if agent and (asset / "rebuild").exists() else None,
             "model": rebuild.done(asset),
             "gpu": result.get("gpu_name", "").removeprefix("NVIDIA ") or None,
-            "started": job.started if asset in job.assets else None,
-            "ended": job.ended if asset in job.assets else None,
+            "started": job.started if job else None,
+            "ended": job.ended if job else None,
         },
-        "views": _views(asset, job, pictures),
+        "views": _views(asset, queue, pictures),
         "passes": passes,
         "critiques": [_critique(n, path) for n, path in critiques if path.is_file()],
         "report": report.read_text() if report.is_file() else None,
-        "events": [{key: event[key] for key in ("time", "text", "tool", "level")} for event in job.events if asset.name in event["assets"]],
+        "events": [{key: event[key] for key in ("time", "text", "tool", "level")} for event in queue.events if event["asset"] == asset.name],
         "settings": settings.of(asset), "used": settings.used(asset),
     }
 
@@ -150,26 +152,27 @@ def _result(asset: Path) -> dict:
     return load_json(raw.with_name("result.json")) if raw else {}
 
 
-def live(asset: Path, job) -> tuple[int | None, str]:
+def live(asset: Path, queue) -> tuple[int | None, str]:
     """L'étape de la page à faire maintenant, et son état : None et "done" si l'objet est terminé."""
-    number = pipeline.current(asset)
+    number, about = pipeline.current(asset), card(asset)
     if number is None:
         return None, "done"
-    if asset in job.active():
-        if asset.name in job.failed:
-            return number, "error"
-        if job.running:
-            return number, "stopping" if job.stopped else "waiting" if job.asks(asset) else "running"
-        return number, "stopped" if job.stopped else "error"
+    if asset == queue.active():
+        return number, "stopping" if queue.job.stopped else "waiting" if queue.job.question else "running"
+    if asset.name in queue.waiting():
+        return number, "queued"
+    for name, status in (("failed", "error"), ("question", "waiting")):
+        if (about.get(name) or {}).get("step") == number:  # sinon ses fichiers ont été changés à la main depuis
+            return number, status
     if (asset / STARTED[number]).exists():
         return number, "stopped"
-    return number, "ready" if number or hero_ready(asset) or card(asset)["description"] else "draft"
+    return number, "ready" if number or hero_ready(asset) or about["description"] else "draft"
 
 
-def _steps(asset: Path, job) -> list[dict]:
+def _steps(asset: Path, queue) -> list[dict]:
     steps, passes = [], len(check.passes(asset))
-    question = job.question  # le fil qui écoute la pipeline peut la retirer entre deux lignes
-    current, status = live(asset, job)
+    question = queue.question(asset)  # le fil qui écoute la pipeline peut la retirer entre deux lignes
+    current, status = live(asset, queue)
     if status == "waiting" and not question:
         status = "running"
     for number, ((name, tasks), modules) in enumerate(zip(STEPS, pipeline.STEPS)):
@@ -182,23 +185,25 @@ def _steps(asset: Path, job) -> list[dict]:
         elif number != current:
             step |= {"status": "blocked", "finished": 0}
         else:
-            step |= {"status": status, "finished": _finished(number, finished, asset, job, passes)}
+            step |= {"status": status, "finished": _finished(number, finished, asset, queue, passes)}
             if status == "waiting":
                 step |= {"question": question["name"], "url": question.get("url")}
             elif status == "running":
-                step["summary"] = _latest(asset, job) if asset in job.working else "Attend la fin de l’étape pour les autres objets"
+                step["summary"] = queue.job.latest
+            elif status == "queued":
+                step["reason"] = queue.reason(asset.name)
             elif status == "error":
-                step["message"] = _latest(asset, job, serious=True)
+                step["message"] = (card(asset).get("failed") or {}).get("message", "")  # il a pu repartir entre deux lignes
         steps.append(step)
     return steps
 
 
-def _finished(number: int, modules: int, asset: Path, job, passes: int) -> int:
+def _finished(number: int, modules: int, asset: Path, queue, passes: int) -> int:
     """Le nombre de tâches faites, dans une étape qui n'est pas terminée."""
     if number == 1:
-        return job.task if asset in job.working and job.step == "trellis" else 0
+        return queue.job.task if asset == queue.active() and queue.job.step == "trellis" else 0
     if number == 2:  # l'argile compte deux tâches : le rendu, puis l'avant
-        return modules + 1 if modules else int(job.asks(asset))
+        return modules + 1 if modules else int((asset / "views" / "cameras.tmp").is_file())
     if number == 3:
         folder = asset / "rebuild"
         files = [(folder / name).is_file() for name in ("critique_1.md", "critique_2.md", "report.md")]
@@ -217,15 +222,6 @@ def _summary(number: int, asset: Path, passes: int) -> str:
         count = sum((asset / "views" / f"{view}.png").is_file() for view in pick_views.VIEWS)
         return f"{count} vue{'s' if count > 1 else ''} sur {len(pick_views.VIEWS)}"
     return f"Passe {passes:03d}" if passes else "Aucune passe"
-
-
-def _latest(asset: Path, job, serious: bool = False) -> str:
-    """Le dernier événement qui concerne l'objet ; `serious` : la dernière erreur, sinon le dernier avertissement."""
-    mine = [event for event in job.events if event["run"] == job.run and asset.name in event["assets"]]
-    if serious:
-        mine = [e for e in mine if e["level"] == "error"] or [e for e in mine if e["level"]]
-        return mine[0]["text"] if mine else "L’étape n’est pas allée au bout, sans dire pourquoi. Le terminal en dit peut-être plus."
-    return mine[0]["text"] if mine else "Démarrage"
 
 
 def _heroes(asset: Path, request: dict, addresses: dict[str, str]) -> tuple[list[dict], list[dict]]:
@@ -248,9 +244,8 @@ def _heroes(asset: Path, request: dict, addresses: dict[str, str]) -> tuple[list
     return series, [{"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": (n - 1) // count + 1} for n in numbers]
 
 
-def _views(asset: Path, job, pictures: dict[str, Path]) -> list[dict]:
-    question = job.question
-    kept = question.get("kept", {}) if question and job.asks(asset) else {}
+def _views(asset: Path, queue, pictures: dict[str, Path]) -> list[dict]:
+    kept = (queue.question(asset) or {}).get("kept", {})
     result = []
     for view in pick_views.VIEWS:
         attempts = [{"image": path.stem, "score": _score(asset / "views" / f"clay_{view}.png", path)} for path in views.attempts(asset, view)]

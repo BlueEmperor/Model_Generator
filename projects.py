@@ -42,6 +42,16 @@ def select(project: str, asset: str | None = None) -> None:
         save_json(load_json(config.PROJECTS_FILE) | {"project": project, "asset": asset or ""}, config.PROJECTS_FILE)
 
 
+def queue() -> list[str]:
+    """La file, tous projets confondus. Seul jobs.py la change."""
+    return load_json(config.PROJECTS_FILE).get("queue", [])
+
+
+def write_queue(names: list[str]) -> None:
+    with writing:
+        save_json(load_json(config.PROJECTS_FILE) | {"queue": names}, config.PROJECTS_FILE)
+
+
 def known() -> dict[str, Path]:
     """Tous les projets déjà ouverts, même ceux dont le dossier a disparu."""
     return {id: Path(path) for id, path in load_json(config.PROJECTS_FILE).get("projects", {}).items()}

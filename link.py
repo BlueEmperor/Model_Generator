@@ -3,9 +3,13 @@
 from multiprocessing.connection import Connection
 from pathlib import Path
 
-from state import title
+from state import card, title
 
-channel: Connection | None = None  # vers server.py, posé par pipeline.py ; None quand une étape est lancée seule
+channel: Connection | None = None  # vers jobs.py, posé par pipeline.py ; None quand une étape est lancée seule
+
+
+class Waiting(Exception):
+    """L'objet attend l'utilisateur : ce lancement se termine, un autre continuera avec sa réponse."""
 
 
 def event(tool: str, text: str, asset: Path | None = None, level: str | None = None) -> None:
@@ -14,13 +18,18 @@ def event(tool: str, text: str, asset: Path | None = None, level: str | None = N
     _send("event", tool=tool, text=text, asset=asset and asset.name, level=level)
 
 
-def step(name: str, assets: list[Path]) -> None:
-    _send("step", name=name, assets=[asset.name for asset in assets])
+def step(name: str) -> None:
+    _send("step", name=name)
 
 
-def pause(asset: Path) -> None:
-    """L'objet quitte ce lancement : l'étape suivante attend l'utilisateur."""
-    _send("pause", asset=asset.name)
+def pause() -> None:
+    """L'étape suivante attend l'utilisateur : son Auto est coupé."""
+    _send("pause")
+
+
+def hold() -> None:
+    """Rien d'autre ne doit partir avant que l'utilisateur ait vérifié."""
+    _send("hold")
 
 
 def task(number: int) -> None:
@@ -28,14 +37,25 @@ def task(number: int) -> None:
     _send("task", number=number)
 
 
-def waiting(name: str | None, asset: Path | None = None, **details) -> None:
-    """Affiche une question, ou la retire (None). Sans objet, elle concerne tous ceux de l'étape."""
-    _send("question", question=name and {"name": name, "asset": asset and asset.name, **details})
+def answer(name: str, asset: Path) -> dict | None:
+    """La réponse que la page a laissée dans la fiche de l'objet, si elle répond à cette question."""
+    left = card(asset).get("answer") or {}
+    return left if left.get("name") == name else None
 
 
-def ask(name: str, asset: Path | None = None, timeout: float | None = None, **details) -> dict:
-    """Pose une question et attend la réponse de la page."""
-    waiting(name, asset, **details)
+def ask(name: str, **details) -> None:
+    """Pose une question et libère la place : la page peut y répondre dans une heure, ou après un redémarrage."""
+    _send("ask", question={"name": name, **details})
+    raise Waiting
+
+
+def waiting(name: str | None, **details) -> None:
+    """Affiche une question qui retient la place, ou la retire (None) : une session ouverte dépend de sa réponse."""
+    _send("question", question=name and {"name": name, **details})
+
+
+def ask_now(name: str, timeout: float, **details) -> dict:
+    waiting(name, **details)
     if not channel.poll(timeout):
         raise RuntimeError(f"Pas de réponse en {timeout / 60:.0f} min.")
     return channel.recv()

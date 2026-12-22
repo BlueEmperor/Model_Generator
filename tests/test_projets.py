@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         silence = patch("builtins.print")
         silence.start()
         self.addCleanup(silence.stop)
-        self.job = server.Job()
+        self.queue = server.Queue()
 
     def project(self, name):
         id = projects.create(name)
@@ -52,7 +52,7 @@ class Base(unittest.TestCase):
         return asset
 
     def seen(self, project="", slug=""):
-        return snapshot(project, slug, self.job)
+        return snapshot(project, slug, self.queue)
 
 
 class Projets(Base):
@@ -178,9 +178,9 @@ class Projets(Base):
         _, root = self.project("Forge")
         a, b = projects.create_assets(root, [{"name": "Coffre"}, {"name": "Coffre"}], settings.latest())  # deux titres identiques
         self.assertEqual([x["slug"] for x in self.seen()["assets"]], [a.name, b.name])
-        self.assertEqual(live(a, self.job), (0, "draft"))
+        self.assertEqual(live(a, self.queue), (0, "draft"))
         projects.edit(a, {"description": "un coffre", "name": "Grand, coffre", "folder": "Décor"})
-        self.assertEqual((live(a, self.job), live(b, self.job)), ((0, "ready"), (0, "draft")))
+        self.assertEqual((live(a, self.queue), live(b, self.queue)), ((0, "ready"), (0, "draft")))
         self.assertEqual(self.seen()["projects"][0]["folders"], ["Décor"])
         self.assertTrue(a.is_dir())  # renommer ne déplace rien
         self.assertFalse((a / "request.json").exists())

@@ -1,12 +1,11 @@
-"""Étape 1c : le choix. La page montre les propositions ; on garde une image (hero.png) ou on redemande une série."""
+"""Étape 1c : le choix. La page montre les propositions ; `keep` garde une image (hero.png), `new_series` en redemande."""
 
 from pathlib import Path
 
 from PIL import Image
 
 import link
-from state import card, hero_ready, load_json, save_json, save_png, title
-from steps import heroes, ideas
+from state import card, hero_ready, load_json, save_json, save_png
 
 
 def done(asset: Path) -> bool:
@@ -14,27 +13,10 @@ def done(asset: Path) -> bool:
 
 
 def run(assets: list[Path]) -> None:
-    while assets:
-        again = [asset for asset in assets if not _choose(asset)]
-        if again:
-            ideas.run([a for a in again if not ideas.done(a)])
-            heroes.run([a for a in again if not heroes.done(a)])
-        assets = again
-
-
-def _choose(asset: Path) -> bool:
-    """False si une nouvelle série est demandée. Les images des séries précédentes restent proposées."""
-    numbers = {int(path.stem) for path in (asset / "proposals").glob("*.png")}
-    if not numbers:
-        raise RuntimeError(f"{title(asset)} : Flow n'a rendu aucune image, relance l'étape pour réessayer.")
-    while True:
-        answer = link.ask("hero", asset)
-        if answer.get("number") in numbers:
-            keep(asset, answer["number"])
-            return True
-        if "subject" in answer:
-            new_series(asset, answer["subject"])
-            return False
+    for asset in assets:
+        if not any((asset / "proposals").glob("*.png")):
+            raise RuntimeError("Flow n'a rendu aucune image, relance l'étape pour réessayer.")
+        link.ask("hero")
 
 
 def keep(asset: Path, number: int) -> None:

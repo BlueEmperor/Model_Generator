@@ -37,6 +37,7 @@ def machine() -> dict:
         "profile": str(config.CHROME_PROFILE),
         "retry": config.GPU_RETRY_S,
         "wait": config.GPU_MAX_WAIT_S,
+        "notifications": config.NOTIFICATIONS,
     }
 
 
@@ -137,6 +138,12 @@ def _choice(options, kind: type = str):
     return convert
 
 
+def _switch(value: bool) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError
+    return value
+
+
 def _program(value: str) -> str:
     if not shutil.which(path := str(Path(value).expanduser())):
         raise _Refused("Ce programme est introuvable.")
@@ -184,4 +191,5 @@ FIELDS = {
     "profile": ("CHROME_PROFILE", folder),
     "retry": ("GPU_RETRY_S", _number(1, 7200)),
     "wait": ("GPU_MAX_WAIT_S", _number(1, 86400)),
+    "notifications": ("NOTIFICATIONS", _switch),
 }

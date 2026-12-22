@@ -1,4 +1,4 @@
-"""La pipeline : l'enchaînement des étapes, lancé par server.py dans un processus à part."""
+"""La pipeline : l'enchaînement des étapes, lancé par jobs.py dans un processus à part, pour un objet."""
 
 import os
 import select
@@ -14,7 +14,7 @@ import link
 from state import archive_slot, card, hero_ready, save_json, setting
 from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
 
-# Dans l'ordre, par étape de la page. Chacune traite tous les objets d'un coup et saute ceux où elle est déjà faite.
+# Dans l'ordre, par étape de la page. Celles qui sont déjà faites sont sautées.
 STEPS = [[ideas, heroes, pick, cutout], [trellis], [clay, views, pick_views, grid], [rebuild]]
 # Ce que produit chacune des quatre étapes de la page.
 PRODUCTS = [["ideas.json", "proposals", "hero.png", "hero_cut.png", "request.json"], ["drive.json", "trellis"], ["views"], ["rebuild.tmp", "rebuild"]]
@@ -60,20 +60,19 @@ def current(asset: Path) -> int | None:
     return next((n for n, steps in enumerate(STEPS) if not all(step.done(asset) for step in steps)), None)
 
 
-def run(assets: list[Path]) -> None:
-    """Jusqu'au bout, ou jusqu'à la prochaine étape de la page dont Auto est coupé."""
-    asked = {asset: current(asset) for asset in assets}  # celle-ci, l'utilisateur vient de la demander
-    for number, steps in enumerate(STEPS):
-        here = []  # sans les objets en échec, restés à une étape d'avant
-        for asset in [a for a in assets if current(a) == number]:
-            if number == asked[asset] or card(asset)["auto"][number]:  # relu maintenant : il a pu changer pendant l'étape d'avant
-                here.append(asset)
-            else:
-                link.pause(asset)
-        for step in steps:
-            if todo := [a for a in here if not step.done(a)]:
-                link.step(step.__name__.removeprefix("steps."), todo)
-                step.run(todo)
+def run(asset: Path) -> None:
+    """Jusqu'au bout, ou jusqu'à une étape de la page dont Auto est coupé. link.Waiting : jusqu'à une question."""
+    number = current(asset)
+    while number is not None:
+        for step in STEPS[number]:
+            if not step.done(asset):
+                link.step(step.__name__.removeprefix("steps."))
+                step.run([asset])
+        before, number = number, current(asset)
+        if number == before:  # l'étape a dit pourquoi, et rien après elle n'est possible
+            return
+        if number is not None and not card(asset)["auto"][number]:  # relu maintenant : il a pu changer pendant l'étape d'avant
+            return link.pause()
 
 
 def _stop_with_server() -> None:
@@ -87,7 +86,9 @@ if __name__ == "__main__":
     link.channel = Connection(int(sys.argv[1]))
     threading.Thread(target=_stop_with_server, daemon=True).start()
     try:
-        run([Path(path) for path in sys.argv[2:]])
+        run(Path(sys.argv[2]))
+    except link.Waiting:
+        pass
     except KeyboardInterrupt:
         sys.exit(130)
     except Exception as error:

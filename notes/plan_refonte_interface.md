@@ -278,15 +278,16 @@ Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalit
 - **Lot 0 fait**, sur la branche `refonte-interface`. Le style est d’Astra. Le reprendre tel quel : mêmes composants, même CSS. Lire `interface/README.md` avant de toucher à la page.
 - **Lot 1 fait** : `projects.py`, `migrate.py`, réglages par objet, clés Drive. Le fonctionnement est dans `notes/avancement.md`.
 - **Lot 2 fait** : la vraie page pilote le serveur, Auto est respecté. Le fonctionnement est dans `notes/avancement.md`.
-- **Prochain : lot 3.** La file, les attentes sauvegardées et les échecs gardés par objet. Lire d'abord les « Points ouverts » de `notes/avancement.md`.
-- **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `hero`, `drive`, `front` et `views`. Il vérifie `project`, `asset` et `run`.
+- **Lot 3 fait** : `jobs.py`, questions et échecs gardés dans `objet.json`, Suivi branché. Le fonctionnement est dans `notes/avancement.md`.
+- **Prochain : lot 4.** Prompt direct, séries, variantes, imports, validation automatique des vues, duplication. Lire d'abord les « Points ouverts » de `notes/avancement.md`.
+- **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `hero`, `drive`, `front`, `views`, `enqueue`, `move`, `dequeue` et `continue`. Il vérifie `project`, `asset` et `run`.
 - **Écarts à connaître pour la suite** :
   - `data.assets` ne contient que des résumés, sauf pour l'objet affiché, dont `live.js` remet le détail dans la liste. Comparer deux objets (lot 5) demandera un second détail au serveur.
   - `mode` et `autoViews` sont refusés comme réglages jusqu'au lot 4. `series` ne prend que `description`.
-  - Aucun ordre ne touche au travail d'un autre objet : le serveur refuse tant qu'il calcule.
-  - `trash`, `duplicate`, `variants`, `importHero`, `importRaw`, `enqueue`, `move` et `dequeue` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
+  - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file.
+  - `trash`, `duplicate`, `variants`, `importHero` et `importRaw` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
   - Le modèle et le nombre d'images sont figés au premier départ : après un arrêt, la page les montre verrouillés. « Modifier et recommencer » les change.
-- **Déjà fait dans la démo, à brancher seulement** : file de Suivi, caméras liées dans le visualiseur, variantes, imports du héros et du GLB, règle du seuil de silhouette.
+- **Déjà fait dans la démo, à brancher seulement** : caméras liées dans le visualiseur, variantes, imports du héros et du GLB, règle du seuil de silhouette.
 - **Images** : la démo prête les rendus du Robot guerrier aux autres objets. Le serveur donne à chaque objet ses propres adresses (`media`), vérifié avec deux objets.
 - Les cases de ce plan ne sont pas cochées une par une : l'état des lots est ici.
 - Ne pas lancer Flow, Colab ou un agent sans l’accord de l’utilisateur : ils consomment ses quotas. Ne jamais modifier `assets/` : la migration travaille sur une copie.

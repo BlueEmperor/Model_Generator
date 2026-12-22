@@ -117,7 +117,7 @@ function suivi(){
   const items=workList(key)
   if(!items.length)return ''
   const heading=`${statusIcon(key)} ${title} <small>${items.length}</small>`
-  const head=key==='done'?btn('finished','',heading+ic(finishedOpen?'ChevronUp':'ChevronDown'),'','',`aria-expanded="${finishedOpen}"`):`<h2 class="row">${heading}</h2>`
+  const head=key==='done'?btn('finished','',heading+ic(finishedOpen?'ChevronUp':'ChevronDown'),'','',`aria-expanded="${finishedOpen}"`):key==='queued'&&data.paused?`<div class="row"><h2 class="row grow">${heading}</h2>${btn('continue','Play','Reprendre la file','primary')}</div>`:`<h2 class="row">${heading}</h2>`
   return `<section class="workGroup ${key}">${head}${key==='done'&&!finishedOpen?'':`<div class="jobs">${items.map((a,i)=>workRow(a,key,i,items)).join('')}</div>`}</section>`
  }).join('')
  const next=workList('waiting')[0]
@@ -188,6 +188,7 @@ const navigationActions={
  async errorLog(id){if(await selectObject(id))ACTIONS.log('Avertissements')},
  async haltAsk(id){if(await selectObject(id))ACTIONS.stop()},
  up:id=>move(id,-1),down:id=>move(id,1),
+ continue(){command('continue')},
  removeQueue(id){command('dequeue',{},findAsset(id))},
  async result(id){if(await selectObject(id))location.hash='atelier'}
 }

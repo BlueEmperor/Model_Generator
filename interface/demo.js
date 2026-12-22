@@ -11,13 +11,13 @@ data.limits = {
 // Les scénarios restent immobiles jusqu’à un geste. Seuls les calculs déclenchés par ce geste avancent.
 const MOMENTS = {
  multi:'Plusieurs objets actifs', empty:'Projet vide', coffre:'Coffre arrêté', hero:'Galerie de héros', error:'Erreur de connexion',
- library:'Bibliothèque de 100 objets',
+ library:'Bibliothèque de 100 objets', paused:'File après un redémarrage',
  draft:'01 · Brouillon incomplet', blocked:'02 · Prérequis manquant', ready:'03 · Prête', queued:'04 · En file',
  raw:'05 · En cours', views:'06 · À valider', stopping:'07 · Arrêt en cours', stopped:'08 · Arrêtée', failed:'09 · Échec', done:'10 · Terminée',
  long:'Titre très long', twins:'Deux titres identiques', missing:'Image absente', bare:'Aucune référence',
  login:'Connexion à Flow', drive:'Accès à Drive', front:'Avant de l’objet', paint:'Peinture des vues', exceptions:'Vues à corriger', rebuild:'Reconstruction',
 }
-let moment = 'multi', serial=0
+let moment = 'multi', serial=0, draining=false // draining : la file avance, un objet à la fois
 const timers = new Map()
 const interrupted = new Map()
 const states = {
@@ -26,6 +26,7 @@ const states = {
  stopping:[1,'stopping',3], front:[2,'waiting',1,'front'], paint:[2,'running',2], views:[2,'waiting',3,'views'],
  error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
 }
+const REASONS=['Attend Flow','Attend le GPU Colab','Attend Blender','Attend l’agent']
 function log(a,text,tool='Démo',level){
  a.events.unshift({time:new Date().toLocaleTimeString('fr-FR'),text,tool,level})
 }
@@ -41,7 +42,7 @@ function stage(a,i,status,finished=0,question){
  const s=a.steps[i]
  Object.assign(s,{status,finished,question})
  if(status==='queued'){
-   s.reason=['Attend Flow','Attend le GPU Colab','Attend Blender','Attend l’agent'][i]
+   s.reason=data.paused?'File en pause':REASONS[i]
    data.queue.push(a.slug)
  }
  if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
@@ -79,6 +80,8 @@ function goTo(name){
  interrupted.clear()
  moment=name
  data.queue=[]
+ data.paused=name==='paused'
+ draining=false
  data.assets=[]
  data.projects=[{id:'forge',name:'Forge mécanique',folders:[],path:'~/Projets/Forge',output:''},{id:'ruins',name:'Ruines antiques',folders:[],path:'~/Projets/Ruines',output:''}]
  data.project='forge'
@@ -99,6 +102,12 @@ function goTo(name){
    if(name==='library'){
     for(let i=10;i<=100;i++)sample('Automate '+pad(i,3),i%9?'done':'hero','p'+(1+i%8))
    }
+ }else if(name==='paused'){
+   sample('Coffre','hero')
+   sample('Canon léger','queued','p5')
+   sample('Duelliste solaire','ready')
+   stage(data.assets[2],0,'queued')
+   sample('Colosse des abysses','error','p4')
  }else if(name!=='empty'){
    const state=({coffre:'stopped',failed:'error',bare:'ready',long:'rebuild',missing:'hero',twins:'ready',exceptions:'views',blocked:'draft'})[name]??name
    const title=name==='coffre'||name==='twins'?'Coffre':name==='long'?'Éclaireur des profondeurs de la forge mécanique, série spéciale avec armure renforcée et deux canons de siège déployables':'Robot guerrier'
@@ -119,7 +128,7 @@ function goTo(name){
 }
 function later(a,fn,ms=3000){
  clearTimeout(timers.get(a))
- timers.set(a,setTimeout(()=>{fn();render()},ms))
+ timers.set(a,setTimeout(()=>{fn();advance();render()},ms))
 }
 function finish(a,i){
  stage(a,i,'done')
@@ -148,8 +157,12 @@ function compute(a,i,op){
    finish(a,3)
  },5000)
 }
+function advance(){
+ while(draining&&data.queue.length&&!data.assets.some(busy))start(findAsset(data.queue.shift()))
+}
 function start(a){
  const i=liveStep(a)
+ if(draining&&data.assets.some(b=>b!==a&&busy(b)))return stage(a,i,'queued')
  a.run.id++
  log(a,'Démarrage · '+a.steps[i].name)
  if(i===0){
@@ -259,6 +272,12 @@ const replies={
   data.queue.splice(before?data.queue.indexOf(before):data.queue.length,0,a.slug)
  },
  dequeue:unqueue,
+ // continue : la file repart. Rien ne le fait à la place de l’utilisateur.
+ continue(){
+  data.paused=false
+  draining=true
+  for(const a of data.queue.map(findAsset))a.steps[liveStep(a)].reason=REASONS[liveStep(a)]
+ },
  // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
  login(a){addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},
  drive(a){compute(a,1,3)},
@@ -358,6 +377,7 @@ function send(name,content={}){
  const a=findAsset(content.asset)
  if(content.run!=null && (a?.project!==content.project||a.run.id!==content.run))return notify('Cette exécution a changé.')
  replies[name](a,content)
+ advance()
  // Un champ en cours de saisie garde son nœud jusqu’au prochain dessin.
  if(!['edit','settings','machine'].includes(name))render()
 }

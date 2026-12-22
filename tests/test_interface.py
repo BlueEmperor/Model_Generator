@@ -342,6 +342,24 @@ class Interface(unittest.TestCase):
         page.wait_for_function("location.hash === '#suivi'")
         self.assertEqual(self.errors, [])
 
+    def test_file_en_pause(self):
+        """Après un redémarrage, rien ne part avant « Reprendre la file ». Ensuite, un seul calcul à la fois."""
+        page = self.page
+        page.clock.install()
+        self.open("paused", "suivi")
+        states = "data.assets.map(a => runStatus(a))"
+        page.clock.run_for(5000)
+        self.assertEqual(page.evaluate(states), ["waiting", "queued", "queued", "error"])
+        self.assertIn("File en pause", page.inner_text(".workGroup.queued"))
+        page.click("[data-a=continue]")
+        self.assertEqual(page.locator("[data-a=continue]").count(), 0)
+        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "queued", "error"])  # Drive retient la place
+        page.evaluate("command('drive', {}, data.assets[1])")
+        self.assertEqual(page.evaluate(states), ["waiting", "running", "queued", "error"])
+        page.clock.run_for(3500)
+        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "running", "error"])  # l'avant, lui, la libère
+        self.assertEqual(self.errors, [])
+
     def test_erreur(self):
         """Une erreur se lit et se relance ; arrêter puis reprendre rend la question en attente, sans toucher aux autres objets."""
         page = self.page

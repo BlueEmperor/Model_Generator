@@ -54,9 +54,6 @@ class Etape1(unittest.TestCase):
                 continue  # Flow oublie une image
             yield n, Image.new("RGB", (8, 8), "red")
 
-    def answer(self, *answers):
-        return patch.object(link, "ask", side_effect=answers)
-
     def step(self, step, asset):
         if not step.done(asset):
             step.run([asset])
@@ -89,8 +86,12 @@ class Etape1(unittest.TestCase):
         self.assertEqual([len(p) for p in self.prompts], [3, 1])
         self.assertIn("Épée à énergie 2.", self.prompts[1][0])
 
-        with self.answer({"number": 9}, {}, {"subject": "une hache"}, {"number": 6}):  # réponses refusées, nouveau sujet, puis choix dans la 2e série
+        with self.assertRaises(link.Waiting):  # la question est posée malgré l'image oubliée
             self.step(pick, asset)
+        pick.new_series(asset, "une hache")
+        self.step(ideas, asset)
+        self.step(heroes, asset)
+        pick.keep(asset, 6)
         self.assertIn("une hache 4.", self.prompts[2][0])
         self.assertEqual(self.references, [])  # retirée entre-temps
         request = json.loads((asset / "request.json").read_text())
@@ -100,8 +101,10 @@ class Etape1(unittest.TestCase):
 
         (asset / "hero_cut.png").touch()
         (asset / "hero.png").unlink()  # pour rechoisir
-        with self.answer({"subject": ""}, {"number": 1}):
-            self.step(pick, asset)
+        pick.new_series(asset, "")
+        self.step(ideas, asset)
+        self.step(heroes, asset)
+        pick.keep(asset, 1)
         self.assertEqual([len(p) for p in self.prompts], [3, 1, 3, 3])  # l'image oubliée n'est pas redemandée
         self.assertTrue((asset / "hero.png").is_file())
         self.assertFalse((asset / "hero_cut.png").exists())

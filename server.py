@@ -6,15 +6,10 @@ import json
 import os
 import signal
 import subprocess
-import sys
-import threading
-import time
 import webbrowser
-from collections import deque
 from contextlib import suppress
 from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from multiprocessing import Pipe
 from pathlib import Path
 from shutil import copyfileobj
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -26,115 +21,14 @@ import config
 import pipeline
 import projects
 import settings
+from jobs import Queue
 from services import limits
 from snapshot import live, media, snapshot
 from state import card, hero_ready, title
-from steps import pick, rebuild
+from steps import clay, pick, pick_views, rebuild
 
-PIPELINE = [sys.executable, "-m", "pipeline"]
-STOP_MAX_WAIT_S = 180  # rendre le GPU prend une dizaine de secondes
 MAX_BODY = 500_000_000  # les images de référence
-
-
-class Job:
-    """Le travail en cours, ou le dernier. Un seul à la fois : deux partageraient la session Colab et l'onglet Flow."""
-
-    def __init__(self):
-        self.running = self.stopped = False
-        self.assets, self.working = [], []  # tous les objets du lancement, et ceux de l'étape en cours
-        self.step, self.task, self.question = None, 0, None
-        self.started = self.ended = None
-        self.run, self.failed = 0, set()  # numéro du lancement, et ses objets en échec pendant que les autres continuent
-        self.paused = set()  # ceux qui l'ont quitté, devant une étape dont Auto est coupé
-        self.events = deque(maxlen=500)  # du plus récent au plus ancien
-
-    def start(self, assets: list[Path]) -> None:
-        ours, theirs = Pipe()
-        # Sa propre session : « Arrêter » atteint aussi les programmes qu'il a lancés, et le CLI Colab n'y trouve pas de terminal.
-        self.process = subprocess.Popen(
-            [*PIPELINE, str(theirs.fileno()), *map(str, assets)],
-            cwd=config.ROOT, stdin=subprocess.DEVNULL, pass_fds=[theirs.fileno()], start_new_session=True,
-        )
-        theirs.close()
-        self.channel, self.assets, self.working = ours, assets, []
-        self.step, self.task, self.question = None, 0, None
-        self.started, self.ended = time.time(), None
-        self.run, self.failed, self.paused = self.run + 1, set(), set()
-        self.running, self.stopped = True, False
-        self.listener = threading.Thread(target=self._listen, daemon=True)
-        self.listener.start()
-
-    def _listen(self) -> None:
-        while True:
-            try:
-                message = self.channel.recv()
-            except (EOFError, OSError):
-                break
-            match message.pop("kind"):
-                case "event":
-                    self.record(**message)
-                    if message["level"] == "error" and message["asset"]:
-                        self.failed.add(message["asset"])
-                case "step":
-                    self.working = [a for a in self.assets if a.name in message["assets"]]
-                    self.step, self.task = message["name"], 0
-                    try:
-                        for asset in self.working:
-                            settings.started(asset, self.step)
-                    except (OSError, ValueError, KeyError) as error:  # le travail continue, et ce fil doit l'écouter
-                        self.record("Pipeline", f"Réglages utilisés non enregistrés : {error}", level="warning")
-                case "pause":
-                    self.paused.add(message["asset"])
-                case "task":
-                    self.task = message["number"]
-                case "question":
-                    self.question = message["question"]
-        code = self.process.wait()
-        if code not in (0, 1) and not self.stopped:  # 1 : l'erreur a déjà été racontée
-            self.record("Pipeline", f"La pipeline s'est arrêtée brutalement (code {code}), voir le terminal", level="error")
-        self.question, self.ended, self.running = None, time.time(), False
-
-    def record(self, tool: str, text: str, asset: str | None = None, level: str | None = None) -> None:
-        about = [asset] if asset else [a.name for a in self.assets]
-        self.events.appendleft({"time": time.strftime("%H:%M:%S"), "tool": tool, "text": text, "assets": about, "level": level, "run": self.run})
-
-    def active(self) -> list[Path]:
-        return [asset for asset in self.assets if asset.name not in self.paused]
-
-    def asks(self, asset: Path, name: str | None = None) -> bool:
-        question = self.question  # le fil qui écoute la pipeline peut la retirer entre deux lignes
-        return bool(question) and asset in self.working and question["asset"] in (None, asset.name) and name in (None, question["name"])
-
-    def answer(self, name: str, asset: Path, content: dict) -> None:
-        if not self.asks(asset, name):
-            raise ValueError("Cette question n'attend plus de réponse.")
-        self.question = None  # un second clic ne doit pas répondre à la question suivante
-        self.channel.send(content)
-
-    def stop(self) -> None:
-        self.interrupt()
-        self.wait()
-
-    def interrupt(self) -> None:
-        """Comme Ctrl+C : la pipeline rend le GPU avant de finir. Jamais SIGTERM, qui sauterait cette étape."""
-        if self.running and not self.stopped:
-            self.stopped = True
-            self.record("Pipeline", "Arrêt demandé")
-            try:
-                os.killpg(self.process.pid, signal.SIGINT)
-            except ProcessLookupError:  # elle vient de finir
-                pass
-
-    def wait(self) -> None:
-        if not self.running:
-            return
-        self.listener.join(STOP_MAX_WAIT_S)
-        if self.running:
-            raise ValueError("La pipeline ne s'arrête pas. Vérifie sur Colab que le GPU est bien rendu.")
-
-
-job = Job()
-lock = threading.Lock()  # un ordre à la fois
+queue = Queue()
 
 
 def act(name: str, content: dict) -> dict:
@@ -145,7 +39,8 @@ def act(name: str, content: dict) -> dict:
         projects.select(content["project"], content.get("asset"))
     elif name == "open":
         if content.get("copy"):  # le projet d'origine va changer de dossier ou de nom
-            _idle()
+            if asset := queue.active():
+                raise ValueError(f"« {title(asset)} » est en cours de calcul : arrête-le d'abord, ou attends la fin.")
         return projects.open_folder(content["path"], content.get("copy"))
     elif name == "project" and "name" in content:
         return {"project": projects.create(content["name"])}
@@ -155,10 +50,14 @@ def act(name: str, content: dict) -> dict:
         created = projects.create_assets(_root(content), content["objects"], settings.latest())
         projects.select(content["project"], created[0].name)
         return {"asset": created[0].name}
+    elif name == "enqueue":
+        _enqueue(content["assets"])
+    elif name == "continue":
+        queue.resume()
     elif name in ASSET_ACTIONS:
         asset = projects.find(content["asset"])
         # La page montrait peut-être un état dépassé, ou un autre projet.
-        if content.get("project") not in (None, projects.project_of(asset)) or content.get("run") not in (None, card(asset)["run"]):
+        if (content.get("project"), content.get("run")) != (projects.project_of(asset), card(asset)["run"]):
             raise ValueError("Cette exécution a changé. Vérifie l'objet, puis recommence.")
         ASSET_ACTIONS[name](asset, content)
     else:
@@ -184,101 +83,116 @@ def _change_project(root: Path, content: dict) -> None:
         projects.update_project(root, output=output)
 
 
-def _idle(asset: Path | None = None) -> None:
-    """Refuse si un travail est en cours. `asset` : le sien est accepté, et arrêté par celui qui appelle."""
-    active = [a for a in job.active() if live(a, job)[1] not in ("done", "error")]
-    if not active:  # plus rien à calculer : la pipeline finit de se fermer
-        job.wait()
-    if job.running and active != [asset]:
-        names = " et ".join(f"« {title(a)} »" for a in active if a != asset)
-        raise ValueError(f"Un travail est en cours{f' sur {names}' if names else ''} : arrête-le d'abord, ou attends la fin.")
+def _free(asset: Path) -> bool:
+    """Arrête l'objet s'il calcule, avant de toucher à ses fichiers. Vrai si c'était le cas."""
+    if asset != queue.active():
+        return False
+    queue.job.interrupt()
+    queue.job.wait()
+    return True
 
 
-def _launch(assets: list[Path]) -> None:
-    for asset in assets:
-        pipeline.prepare(asset)
-    for asset in assets:
-        projects.update(asset, run=card(asset)["run"] + 1)
-    job.start(assets)
+def _enqueue(assets: list[str]) -> None:
+    for asset in [projects.find(name) for name in assets]:
+        if live(asset, queue)[1] == "ready":
+            queue.add(asset)
 
 
 def _start(asset: Path, content: dict) -> None:
-    _idle()
-    if live(asset, job) != (content["step"], "ready"):
+    if live(asset, queue) != (content["step"], "ready"):
         raise ValueError("Cette étape n'est pas prête à démarrer.")
-    _launch([asset])
+    queue.add(asset)
 
 
 def _resume(asset: Path, _content: dict) -> None:
-    _idle()
-    _launch([asset])
+    if live(asset, queue)[1] not in ("stopped", "error"):
+        raise ValueError("Cet objet n'a rien à reprendre pour l'instant.")
+    queue.add(asset)
 
 
 def _stop(asset: Path, _content: dict) -> None:
-    if job.running and asset not in job.active():  # la page montrait un calcul déjà fini
+    if asset != queue.active():  # la page montrait un calcul déjà fini
         raise ValueError("Cet objet n'est pas en cours de calcul.")
-    job.interrupt()
+    queue.job.interrupt()
 
 
 def _rerun(asset: Path, content: dict) -> None:
-    _idle(asset)
     if content["step"] not in range(len(pipeline.PRODUCTS)):
         raise ValueError("Cette étape n'existe pas.")
     pipeline.check_reset(asset, content["step"])  # avant d'enregistrer les réglages
     settings.write(asset, content.get("settings", {}))
-    job.stop()
+    stopped = _free(asset)
     _reset(asset, content["step"])
-    _launch([asset])
+    queue.add(asset, first=stopped)
 
 
 def _reset(asset: Path, step: int, also: tuple[str, ...] = ()) -> None:
     pipeline.reset(asset, step, also)
-    projects.update(asset, version=card(asset)["version"] + 1)
+    _new_version(asset)
+
+
+def _new_version(asset: Path) -> None:
+    projects.update(asset, version=card(asset)["version"] + 1, question=None, answer=None, failed=None)
 
 
 def _restart(asset: Path, content: dict) -> None:
     if content["pass"] not in [int(path.name) for path in check.passes(asset)]:
         raise ValueError("Cette passe n'existe pas.")
-    _idle(asset)
-    job.stop()
+    stopped = _free(asset)
     rebuild.restart(asset, content["pass"], content["message"])
-    projects.update(asset, version=card(asset)["version"] + 1)
-    _launch([asset])
+    _new_version(asset)
+    queue.add(asset, first=stopped)
 
 
 def _hero(asset: Path, content: dict) -> None:
-    if job.asks(asset, "hero"):
-        job.answer("hero", asset, {"number": content["number"]})
-        return
-    _idle(asset)
     if f"p{content['number']}" not in media(asset):
         raise ValueError("Cette proposition n'existe pas.")
-    job.stop()
     _forget_hero(asset)
     pick.keep(asset, content["number"])
-    _launch([asset])
+    queue.add(asset, first=True)
 
 
 def _series(asset: Path, content: dict) -> None:
     description = content["description"].strip() or card(asset)["description"]
-    if job.asks(asset, "hero"):
-        projects.update(asset, description=description)
-        job.answer("hero", asset, {"subject": description})
-        return
-    _idle(asset)
     if not (asset / "request.json").is_file():
         raise ValueError("Cet objet n'a pas encore de proposition.")
-    job.stop()
     _forget_hero(asset)
     projects.update(asset, description=description)
     pick.new_series(asset, description)
-    _launch([asset])
+    queue.add(asset, first=True)
 
 
 def _forget_hero(asset: Path) -> None:
-    """Le héros était déjà choisi : tout ce qui en dépend est archivé, puis refait."""
+    """S'il était déjà choisi, tout ce qui en dépend est archivé, puis refait."""
+    _free(asset)
     if hero_ready(asset):
         _reset(asset, 1, also=("hero_cut.png", "hero.png"))
+
+
+def _front(asset: Path, content: dict) -> None:
+    _asked(asset, "front")
+    if content["view"] not in clay.TURNS:
+        raise ValueError("Cette vue ne peut pas être l'avant.")
+    projects.update(asset, answer={"name": "front", "view": content["view"]})
+    queue.add(asset, first=True)
+
+
+def _views(asset: Path, content: dict) -> None:
+    _asked(asset, "views")
+    if again := pick_views.choose(asset, content["keep"], content["redo"]):
+        projects.update(asset, answer={"name": "views", **again})
+    queue.add(asset, first=True)
+
+
+def _asked(asset: Path, name: str) -> None:
+    if live(asset, queue)[1] != "waiting" or queue.question(asset)["name"] != name:
+        raise ValueError("Cette question n'attend plus de réponse.")
+
+
+def _drive(asset: Path, content: dict) -> None:
+    if asset != queue.active():
+        raise ValueError("Cette question n'attend plus de réponse.")
+    queue.job.answer("drive", content)
 
 
 ASSET_ACTIONS = {
@@ -288,9 +202,9 @@ ASSET_ACTIONS = {
     "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart,
     "stop": _stop,
     "hero": _hero, "series": _series,
-    "drive": lambda asset, content: job.answer("drive", asset, content),
-    "front": lambda asset, content: job.answer("front", asset, content),
-    "views": lambda asset, content: job.answer("views", asset, content),
+    "drive": _drive, "front": _front, "views": _views,
+    "move": lambda asset, content: queue.move(asset, content["before"]),
+    "dequeue": lambda asset, _content: queue.remove(asset),
 }
 
 
@@ -323,7 +237,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if parts == ["data"]:
                 query = parse_qs(url.query)
-                self._json(snapshot(query.get("project", [""])[0], query.get("asset", [""])[0], job))
+                self._json(snapshot(query.get("project", [""])[0], query.get("asset", [""])[0], queue))
             elif parts == ["limits"]:
                 label = parse_qs(url.query)["agent"][0]
                 self._json(limits.read({name: key for key, name in settings.AGENTS.items()}[label]))
@@ -349,7 +263,8 @@ class Handler(SimpleHTTPRequestHandler):
         content = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)))
         name = self.path.removeprefix("/send/")
         try:
-            with lock:
+            job = queue.job
+            with queue.lock:
                 answer = act(name, content)
             if name == "stop":  # sans le verrou : rendre le GPU est long, et la page peut servir pendant ce temps
                 job.wait()
@@ -414,7 +329,7 @@ def serve() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        if job.running:
+        if queue.active():
             with suppress(OSError):  # le terminal n'existe peut-être plus
                 print("Arrêt du travail en cours, le GPU est rendu s'il y en a un...", flush=True)
-        job.stop()
+        queue.close()

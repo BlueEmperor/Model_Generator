@@ -98,7 +98,7 @@ def _mount_drive() -> None:
         for line in process.stdout:
             print(line, end="", flush=True)
             if line.startswith("https://"):
-                link.ask("drive", timeout=DRIVE_MAX_WAIT_S, url=line.strip())
+                link.ask_now("drive", DRIVE_MAX_WAIT_S, url=line.strip())
                 process.stdin.write("\n")
                 process.stdin.flush()
                 break  # sans attendre la fin de la sortie : le navigateur ouvert par le CLI peut la garder ouverte
@@ -130,6 +130,7 @@ def _new_gpu_session(gpus: list[str]) -> None:
             if "authorization code" in output:
                 raise RuntimeError("Le CLI Colab n'est plus connecté à Google : lance-le une fois dans un terminal (`uvx --from google-colab-cli colab sessions`).")
             if "timed out" in output:  # la VM est peut-être louée, sous un nom que le CLI n'a pas noté : en demander une autre la ferait oublier
+                link.hold()
                 raise RuntimeError("Google n'a pas répondu à la demande de GPU. Vérifie sur https://colab.research.google.com/ (Gérer les sessions) qu'aucun GPU ne tourne, puis reprends.")
             if "Backend rejected accelerator" in output:
                 gpus.remove(gpu)

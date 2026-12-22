@@ -2,12 +2,12 @@
 
 `demo.html`, à ouvrir directement dans un navigateur récent, montre toute l’interface avec des données simulées : rien n’y est lancé ni modifié. Le menu **Démo**, en bas à droite, saute d’une situation à l’autre.
 
-`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : file et lancement par lot, variantes, imports, prompt direct, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 3 à 6. Les parties ci-dessous décrivent la démo complète.
+`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : variantes, imports, prompt direct, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 4 à 6. Les parties ci-dessous décrivent la démo complète.
 
 ## Les trois écrans
 
 - **Pipeline** — À gauche, la bibliothèque du projet : dossiers, variantes, recherche, sélection multiple et corbeille. Au centre, les quatre étapes de l’objet. Chaque carte porte ses réglages, son aide, son interrupteur **Auto** et une seule action principale. Le reste est dans le menu `⋯`.
-- **Suivi** — Tous les projets : ce qui attend ta décision, ce qui calcule, la file à réordonner, les échecs et les travaux terminés. Le badge du bandeau compte les décisions et les échecs. L’ancienne adresse `#graphe` y mène.
+- **Suivi** — Tous les projets : ce qui attend ta décision, ce qui calcule, la file à réordonner, les échecs et les travaux terminés. Le badge du bandeau compte les décisions et les échecs. L’ancienne adresse `#graphe` y mène. Après un redémarrage, la file attend **Reprendre la file**. Les notifications s’activent dans les réglages de la machine, tant que la page reste ouverte.
 - **Atelier** — Comparer une passe à une référence avec le curseur, repartir d’une passe, ou **Comparer** deux résultats côte à côte, avec caméras liées si les deux modèles existent.
 
 ## Préparer et lancer un objet

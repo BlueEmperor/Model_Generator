@@ -34,7 +34,7 @@ const data = {
     profile: '~/.chrome-flow-profile',
     retry: 10,
     wait: 7200,
-    notifications: false, // préférence simulée, aucune demande au navigateur
+    notifications: false, // la démo n’en envoie pas et ne demande rien au navigateur
   },
   // Projets ouverts. id stable, name affiché, path et output simulés, folders = dossiers logiques.
   // missing vrai si le dossier a disparu : le projet reste listé, à rouvrir à sa nouvelle place.
@@ -44,7 +44,8 @@ const data = {
   // le reste (description, références, héros, vues, passes, événements, réglages) n’est envoyé que pour `asset`.
   assets: [],
   asset: null, // objet sélectionné, ou null si le projet est vide
-  queue: [], // slugs des objets en file, par ordre de priorité
+  queue: [], // slugs des objets en file, par ordre de priorité, sans celui qui calcule
+  paused: false, // vrai si la file attend « Reprendre la file » : après un redémarrage, ou un GPU peut-être resté loué
   limits: {}, // par fournisseur, windows = [{ name, used (%), reset (secondes Unix) }] ou null
 }
 

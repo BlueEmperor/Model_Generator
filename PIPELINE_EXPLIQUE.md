@@ -4,11 +4,11 @@ On part d'une idée en mots et on arrive à un modèle 3D propre.
 
 ## 0. Le lancement
 
-Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Clique sur **Nouvel objet** et donne-lui un titre. Dans **Héros 2D**, décris-le, ajoute des références si tu en as, vérifie les [réglages](interface/README.md), puis clique sur **Démarrer**. Les étapes suivantes s'enchaînent si leur **Auto** est actif. Un seul objet avance à la fois.
+Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Clique sur **Nouvel objet** et donne-lui un titre. Dans **Héros 2D**, décris-le, ajoute des références si tu en as, vérifie les [réglages](interface/README.md), puis clique sur **Démarrer**. Les étapes suivantes s'enchaînent si leur **Auto** est actif. Un seul objet calcule à la fois ; les autres attendent dans la file, que tu ordonnes dans **Suivi**.
 
 Tes objets sont rangés dans des **projets** : un dossier où tu veux sur ton disque, avec tout le travail dedans. Chaque objet y garde sa description et ses réglages.
 
-Chaque fois que la pipeline a besoin de toi, la page passe en jaune et te pose la question.
+Chaque fois que la pipeline a besoin de toi, la page passe en jaune et te pose la question. Pendant que tu choisis un héros, l'avant ou les vues, les autres objets avancent. Tu peux répondre plus tard, même après avoir fermé le programme.
 
 Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite sur un objet, par exemple après une panne, il la saute.
 

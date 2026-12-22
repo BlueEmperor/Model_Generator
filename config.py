@@ -5,9 +5,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 PROJECTS_DIR = Path.home() / "Documents" / "Projets_3D"  # où naissent les nouveaux projets
-PROJECTS_FILE = ROOT / "projets.json"  # les projets connus de cette machine, écrit par projects.py
+PROJECTS_FILE = ROOT / "projets.json"  # les projets connus de cette machine et la file, écrit par projects.py
 ASSETS_DIR = ROOT / "assets"  # les objets d'avant les projets, seulement lus par migrate.py
 PORT = 8765  # de l'interface, sur cette machine seulement
+NOTIFICATIONS = False  # du navigateur, quand un objet attend, échoue ou se termine
 
 # --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---
 AGY = "agy"

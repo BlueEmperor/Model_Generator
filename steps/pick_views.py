@@ -1,4 +1,4 @@
-"""Étape 3c : le choix des vues. La page montre les essais et leur rendu argile ; on garde ou on redemande : views/<vue>.png."""
+"""Étape 3c : le choix des vues. La page montre les essais et leur rendu argile ; `choose` garde ou redemande : views/<vue>.png."""
 
 from pathlib import Path
 
@@ -18,35 +18,30 @@ def done(asset: Path) -> bool:
 
 
 def run(assets: list[Path]) -> None:
-    ready = [a for a in assets if clay.done(a)]
-    for a in assets:
-        if a not in ready:
-            link.event("Flow", "Rendus argile manquants, objet ignoré", a, "warning")
-    kept = {asset: {} for asset in ready}  # les choix déjà faits, que la page retrouve quand la question est reposée
-    while ready:
-        redo = {asset: _choose(asset, kept[asset]) for asset in ready}
-        views.paint(redo)
-        ready = [asset for asset, wanted in redo.items() if wanted]
+    for asset in assets:
+        if not clay.done(asset):
+            link.event("Flow", "Rendus argile manquants, objet ignoré", asset, "warning")
+            continue
+        left = link.answer("views", asset) or {"kept": {}, "redo": {}}
+        # Seulement celles sans nouvel essai depuis la demande : la peinture a pu être coupée en route.
+        views.paint({asset: [view for view, count in left["redo"].items() if len(views.attempts(asset, view)) <= count]})
+        link.ask("views", kept=left["kept"])
 
 
-def _choose(asset: Path, kept: dict[str, int]) -> list[str]:
-    """Enregistre les vues gardées, ou rend celles à repeindre."""
+def choose(asset: Path, keep: dict[str, int], redo: list[str]) -> dict | None:
+    """Enregistre les six vues gardées, ou rend ce que `run` doit repeindre. ValueError si un essai n'existe pas."""
     tries = {view: views.attempts(asset, view) for view in VIEWS}
-    while True:
-        answer = link.ask("views", asset, kept=dict(kept))
-        redo = [view for view in VIEWS if view in answer["redo"] or not tries[view]]
-        chosen = {view: answer["keep"].get(view) for view in VIEWS if view not in redo}
-        if all(n in range(len(tries[view])) for view, n in chosen.items()):
-            break
-    kept.clear()
-    kept.update(chosen)
-    if redo:
-        return redo
+    again = {view: len(tries[view]) for view in VIEWS if view in redo or not tries[view]}
+    chosen = {view: keep.get(view) for view in VIEWS if view not in again}
+    if not all(n in range(len(tries[view])) for view, n in chosen.items()):
+        raise ValueError("Cet essai n'existe pas.")
+    if again:
+        return {"kept": chosen, "redo": again}
     for view, n in chosen.items():
         (asset / "views" / "grid" / f"{view}.png").unlink(missing_ok=True)  # grille d'un choix précédent
         with Image.open(tries[view][n]) as image:
             save_png(image, asset / "views" / f"{view}.png")
-    return []
+    return None
 
 
 def silhouette_iou(clay_file: Path, painted_file: Path) -> float:

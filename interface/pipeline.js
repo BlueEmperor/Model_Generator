@@ -70,7 +70,7 @@ function info(i){
  case 'error':return `<div class="notice" role="alert"><p>${safe(s.message)}</p>${btn('errorLog-'+a.slug,'Terminal','Voir la console')}</div>`
  case 'stopping':return `<p>${i===1?'Libération du GPU Colab…':'Fermeture de la session…'} Tu pourras reprendre après le nettoyage.</p>`
  case 'stopped':return `<p>${['Les images reçues sont conservées.','Le héros détouré est prêt. Le calcul du brut reprendra sur Colab.','Les rendus déjà disponibles sont conservés.','Les passes enregistrées seront réutilisées.'][i]}</p>`
- case 'queued':return `<p>Priorité ${data.queue.indexOf(a.slug)+1} · ${safe(s.reason)}. Tu peux encore modifier les réglages.</p>`
+ case 'queued':return `<p>Priorité ${data.queue.indexOf(a.slug)+1} · ${safe(s.reason)}. Tu peux encore modifier les réglages.</p>${data.paused?btn('continue','Play','Reprendre la file','prerequisite'):''}`
  case 'done':return i===1&&!a.run.hero?'<p class="notice">Il manque un héros. Ajoute-le à l’étape 01 pour peindre les vues.</p>':''
  default:{
   const next=a.steps.findIndex((step,j)=>j>i&&step.status!=='done')
@@ -91,12 +91,11 @@ function stepCard(i){
  const head=`<div class="head">${btn('expand-'+i,'',title,'stepTitle','',`aria-expanded="${open}"`)}${preview}${badge}${auto}${more}${btn('expand-'+i,open?'ChevronUp':'ChevronDown','','mini',open?'Replier':'Déplier',`aria-expanded="${open}"`)}</div>`
  let content=''
  if(open){
-  const edit=!i&&!a.run.hero&&['draft','ready','queued'].includes(st)
+  const edit=!i&&!a.run.hero&&(['draft','ready'].includes(st)||st==='queued'&&!a.series.length)
   const tasks=['running','waiting','stopped','error','stopping'].includes(st)?taskList(s):''
   const body=edit?descriptionForm(a):i===3&&st!=='blocked'?resultPanel():!i&&s.question==='hero'?heroRibbon():''
   const controls=btn('settings-'+i,'SlidersHorizontal',(locked?'Réglages utilisés':'Réglages')+ic(settings?'ChevronUp':'ChevronDown',14),'settingsBtn','',`aria-expanded="${settings}"`)
-  // shortcut: une question occupe la seule exécution du serveur, il faut donc pouvoir l’arrêter. À retirer avec la file du lot 3.
-  const stop=st==='waiting'&&(!DEMO||['drive','login'].includes(s.question))?btn('stop','Square','Arrêter','stop border'):''
+  const stop=st==='waiting'&&busy(a)?btn('stop','Square','Arrêter','stop border'):''
   const note=i===1&&a.run.gpu?`<small>GPU · ${safe(a.run.gpu)}</small>`:''
   content=`<div class="detail">${body}${tasks}${info(i)}
   ${settings?st==='done'&&imported(i)?`<p>Fichier importé · ${safe(imported(i).name)}</p>`:settingsGrid(i,locked):''}
