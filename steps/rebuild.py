@@ -10,12 +10,14 @@ from pathlib import Path
 
 import check
 import config
+import link
 from services import sandbox
+from state import archive_slot
 from steps import grid, pick_views
 
 GUIDES = config.ROOT / "consignes"
 # Tout ce que l'agent peut lire : de quoi lancer le contrôle, et les références de son objet. Ni les autres objets, ni les autres propositions.
-TOOLS = ["check.py", "config.py", "board.py", "state.py", "services", "steps", "blender_scripts", "consignes", ".venv"]
+TOOLS = ["check.py", "config.py", "link.py", "state.py", "services", "steps", "blender_scripts", "consignes", ".venv"]
 REFERENCES = ["hero.png", "hero_cut.png", "trellis", "views/cameras.json", "views/grid", "views/clay_*.png", *(f"views/{view}.png" for view in pick_views.VIEWS)]
 PROMPT = """Reconstruis l'objet 3D « {name} » en suivant {guide}, à lire en entier avant de commencer.
 Dossier de l'objet : {asset}
@@ -38,13 +40,13 @@ def done(asset: Path) -> bool:
 def run(assets: list[Path]) -> None:
     for asset in assets:
         if not grid.done(asset) or not (asset / "hero_cut.png").is_file():
-            print(f"[RECONSTRUCTION] {asset.name} : vues graduées ou hero_cut.png manquants, objet ignoré.")
+            link.event("Reconstruction", "Vues graduées ou hero_cut.png manquants, objet ignoré", asset, "warning")
             continue
-        print(f"[RECONSTRUCTION] {asset.name} : confiée à {config.AGENT}, cela peut être long...", flush=True)
+        link.event("Reconstruction", f"Confiée à {config.AGENT_MODEL} (réflexion {config.AGENT_EFFORT}), cela peut être long", asset)
         try:
             _rebuild(asset)
         except RuntimeError as error:  # les objets suivants gardent leur chance
-            print(f"[RECONSTRUCTION] {asset.name} : {error}\nRelance la pipeline pour reprendre le travail commencé.")
+            link.event("Reconstruction", f"{error} Reprends pour continuer le travail commencé.", asset, "error")
 
 
 def restart(asset: Path, number: int, message: str = "") -> None:
@@ -73,12 +75,7 @@ def restart(asset: Path, number: int, message: str = "") -> None:
     message = message.strip()
     (fresh / "reprise.md").write_text(RESTART.format(number=number) + (GUIDANCE.format(message=message) if message else ""))
 
-    archives = asset / "archives"
-    archives.mkdir(exist_ok=True)
-    n = 1
-    while (archives / f"rebuild_{n:02d}").exists():
-        n += 1
-    folder.rename(archives / f"rebuild_{n:02d}")
+    folder.rename(archive_slot(asset, "rebuild"))
     fresh.rename(folder)
 
 
@@ -101,18 +98,25 @@ def _rebuild(asset: Path) -> None:
         raise RuntimeError(f"{config.AGENT} s'est arrêté avant la fin (code {code}).")
     for n in (1, 2):
         if not (folder / f"critique_{n}.md").is_file():
-            print(f"[RECONSTRUCTION] {asset.name} : attention, la critique {n} n'a pas été faite.")
+            link.event("Reconstruction", f"La critique {n} n'a pas été faite", asset, "warning")
 
     final = check.check(asset)  # refait ici : le modèle livré est bien celui de build.py
     (final / "model.glb").copy(folder / "model.tmp")
     (folder / "model.tmp").replace(folder / "model.glb")
     restarted.unlink(missing_ok=True)
-    print(f"[RECONSTRUCTION] {asset.name} : {folder / 'model.glb'}\n{report.read_text()}")
+    link.event("Reconstruction", "Modèle livré : rebuild/model.glb", asset)
+    if config.OUTPUT_DIR:
+        try:
+            Path(config.OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
+            (folder / "model.glb").copy(Path(config.OUTPUT_DIR) / f"{asset.name}.glb")
+        except OSError as error:  # le modèle est livré quand même
+            link.event("Reconstruction", f"Copie impossible dans le dossier de sortie : {error}", asset, "warning")
 
 
 def run_agent(asset: Path, prompt: str) -> int:
     """Lance l'agent enfermé : il n'écrit que dans rebuild/."""
-    readable = [config.ROOT / tool for tool in TOOLS] + [path for pattern in REFERENCES for path in asset.glob(pattern)]
+    settings = [config.SETTINGS_FILE] if config.SETTINGS_FILE.is_file() else []  # le contrôle lit les mêmes réglages
+    readable = [config.ROOT / tool for tool in TOOLS] + settings + [path for pattern in REFERENCES for path in asset.glob(pattern)]
     blender = Path(shutil.which(config.BLENDER)).resolve().parent
     home, env = {}, {"PATH": f"{blender}:/usr/bin:/bin"}
     if config.AGENT == "codex":
@@ -122,8 +126,9 @@ def run_agent(asset: Path, prompt: str) -> int:
     elif config.AGENT == "agy":
         home = {config.AGY_LOGIN / name: f".gemini/{name}" for name in config.AGY_LOGIN_FILES}
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/absent"  # trousseau injoignable : sans adresse, agy ne se rabat pas sur son fichier
+    command = [part.format(model=config.AGENT_MODEL, effort=config.AGENT_EFFORT) for part in config.AGENTS[config.AGENT]]
     return sandbox.run(
-        [*config.AGENTS[config.AGENT], prompt], cwd=asset, readable=[blender, *readable],
+        [*command, prompt], cwd=asset, readable=[blender, *readable],
         writable=[asset / "rebuild"], home=home, env=env,
     )
 

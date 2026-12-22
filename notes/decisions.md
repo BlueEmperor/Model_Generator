@@ -1,6 +1,6 @@
 # Décisions de la V2
 
-Model_Generator_V2 = réécriture propre de ../Model_Generator (abandonné car trop de code mort, doc trop longue, valeurs incohérentes). Objectif actuel (2026-12-21) : un seul programme Python lancé dans le terminal qui enchaîne toute la pipeline (voir PIPELINE_EXPLIQUE.md).
+Model_Generator_V2 = réécriture propre de ../Model_Generator (abandonné car trop de code mort, doc trop longue, valeurs incohérentes). Objectif actuel (2026-12-21) : un seul programme Python, piloté depuis une page web locale, qui enchaîne toute la pipeline (voir PIPELINE_EXPLIQUE.md).
 
 Décisions :
 - Colab lancé par le CLI officiel `google-colab-cli` (uvx, `colab new/drivemount/exec/sessions/stop`), comme l'ancien `flow_3d/colab_gpu.py`. Transfert hero/raw.glb via Drive + rclone (remote `gdrive:`), contrat inbox/<slug>/job.json → outbox/<slug>/trellis2_<res>/.
@@ -14,6 +14,9 @@ Décisions :
 - Étape 4, bac à sable (demande de l'utilisateur, 2026-12-21) : un seul mur, `services/sandbox.py` (bwrap), le même pour tous les agents, dont les protections propres sont coupées. L'agent écrit seulement dans `rebuild/`, vide au départ, et lit seulement les références de son objet, `consignes/` et le code du contrôle (listes `TOOLS` et `REFERENCES` de `steps/rebuild.py`). Ni les autres objets, ni la V1, ni les autres propositions : il ne doit pas s'inspirer de résultats précédents.
 - Repartir d'une passe (demande de l'utilisateur, 2026-12-22) : l'agent ne doit rien voir de la suite, pour ne pas être influencé. Chaque contrôle copie donc `notes.md` et les critiques dans sa passe, et la reprise n'en garde que cette version. Tout le reste est archivé hors du bac à sable plutôt qu'effacé.
 - Interface (2026-12-22) : maquette d'Astra retenue, avec ses trois écrans. Pas de pause : aucune étape ne sait se mettre en pause, on arrête puis on reprend.
+- Interface, choix de l'utilisateur (2026-12-22) : plus aucune question dans le terminal ; pas de validation automatique ; références glissées dans la page, donc pas de dossier d'entrée ; un dossier de sortie facultatif reçoit une copie du `.glb` livré.
+- Serveur : bibliothèque standard seulement, sur 127.0.0.1. La page demande l'état chaque seconde plutôt que de garder une connexion ouverte : rien à rétablir après une coupure. Toute la mémoire est dans les fichiers, sauf le journal et le travail en cours, perdus si on quitte.
+- Retiré de la page, faute de source ou parce que le changer casserait la suite : durée des étapes sauf TRELLIS, unités Colab, nombre de pièces, nom et résumé des passes, dossier Drive (le notebook a le même en dur), choix du notebook.
 - Connexions dans le bac à sable : Codex reçoit son `auth.json` ; Claude reçoit seulement son jeton du moment (valable quelques heures) ; agy a une connexion dédiée dans `~/.local/share/model_generator/agy`, car la principale est dans le trousseau du système, qu'on n'ouvre pas à un agent. Pour la refaire : `bwrap --dev-bind / / --tmpfs /run/user --bind ~/.local/share/model_generator/agy ~/.gemini agy login --no-browser`. Leurs historiques sont effacés à la fin de chaque objet. Le réseau reste ouvert, ils en ont besoin pour joindre leur modèle. Vérifié avec les trois le 2026-12-21 : contrôle Blender, lecture d'images, sous-agent.
 - Le produit, ce sont des assets 3D génériques : aucune mention d'une plateforme cible, ni d'optimisation pour une plateforme.
 - La V1 (../Model_Generator) ne sert de référence que pour les prompts Flow et la procédure de reconstruction 3D. Rien d'autre, surtout pas son architecture.

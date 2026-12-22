@@ -19,6 +19,7 @@ from PIL import Image
 from playwright.sync_api import Browser, Error, Page, sync_playwright
 
 import config
+import link
 
 URL = "https://flow.google.com/"
 CDP = f"http://127.0.0.1:{config.CHROME_PORT}"
@@ -66,7 +67,7 @@ def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[st
 def _start_chrome() -> None:
     if _chrome_ready():
         return
-    print("[FLOW] Lancement de Chrome (profil dédié à Flow)...")
+    link.event("Flow", "Lancement de Chrome (profil dédié à Flow)")
     subprocess.Popen(
         [
             config.CHROME, f"--remote-debugging-port={config.CHROME_PORT}", f"--user-data-dir={config.CHROME_PROFILE}",
@@ -111,12 +112,14 @@ def _new_project(page: Page) -> None:
     warned = False
     while not new_project.is_visible():
         if not warned and ("accounts.google.com" in page.url or "/about" in page.url):
-            print("[FLOW] Connexion Google nécessaire : connecte-toi dans la fenêtre Chrome, la suite est automatique.")
+            link.event("Flow", "Connexion à Google demandée", level="warning")
+            link.waiting("login")  # sans réponse à attendre : la connexion se voit d'ici
             _show_window(page)
             warned = True
         if time.monotonic() > deadline:
             raise RuntimeError(f"Accueil de Flow inaccessible ({page.url}).")
         page.wait_for_timeout(500)
+    link.waiting(None)
     new_project.dispatch_event("click")
     page.wait_for_url("**/project/**")
     # Le panneau latéral garde l'état du projet précédent.
@@ -260,7 +263,7 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
                 found.add(n)
                 yield n, image
         if last_pass:
-            print(f"[FLOW] {len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}")
+            link.event("Flow", f"{len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}", level="warning")
             return
         page.wait_for_timeout(500)
         if tiles.count() - imported >= len(prompts):
@@ -297,7 +300,7 @@ def _switch_model(page: Page, fallbacks: list[str]) -> bool:
     for model in fallbacks:
         option = options.filter(has_text=re.compile(rf"{re.escape(model)}\s*(prompt_suggestion)?\s*$"))  # texte de l'icône
         if option.count():
-            print(f"[FLOW] Quota insuffisant, passage à {model}.", flush=True)
+            link.event("Flow", f"Quota insuffisant, passage à {model}", level="warning")
             option.first.dispatch_event("click")
             options.first.wait_for(state="hidden")
             return True

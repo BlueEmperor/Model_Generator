@@ -1,7 +1,8 @@
 'use strict'
-// Les écrans Pipeline et Atelier, les fenêtres et les actions. Les données sont dans data.js, le Graphe dans graph.js,
-// et demo.js joue le rôle du serveur.
+// Les écrans Pipeline et Atelier, les fenêtres et les actions. Le Graphe est dans graph.js. Les données (`data`) et l'envoi
+// des réponses (`send`) viennent de live.js, ou de data.js et demo.js pour la démonstration.
 const $ = (s) => document.querySelector(s)
+const $$ = (s) => document.querySelectorAll(s)
 const app = $('#app'),
   dialog = $('#dialog'),
   toast = $('#toast')
@@ -43,12 +44,12 @@ const QUESTIONS = {
 // Ce que la page ajoute à chaque étape : icône, réglages et bouton des trois premières.
 const STEP_UI = [
   { icon: 'Images', settings: ['model', 'count', 'cut'], action: 'gallery', actionLabel: 'Choisir le héros' },
-  { icon: 'Box', settings: ['gpu', 'texture', 'faces'], action: 'image-raw', actionLabel: 'Voir le brut' },
+  { icon: 'Box', settings: ['gpu', 'quality', 'texture', 'faces'], action: 'image-raw', actionLabel: 'Voir le brut' },
   { icon: 'Scan', settings: ['clay', 'iou'], action: 'faces', actionLabel: 'Vérifier les vues' },
-  { icon: 'Boxes', settings: ['agent'] },
+  { icon: 'Boxes', settings: ['agent', 'agentModel', 'effort'] },
 ]
 const REBUILD = 3 // indice de la reconstruction
-const SERVICES = ['blender', 'agy', 'chrome', 'port', 'profile', 'notebook', 'remote', 'quality', 'retry', 'wait']
+const SERVICES = ['blender', 'agy', 'chrome', 'port', 'profile', 'retry', 'wait']
 const PROFILES = {
   Rapide: { count: 2, model: 'Nano Banana 2 Lite', texture: '2048' },
   Équilibré: { count: 4, model: 'Nano Banana 3', texture: '4096' },
@@ -56,43 +57,43 @@ const PROFILES = {
   Debug: { count: 1, model: 'Nano Banana 2.1', texture: '1024' },
 }
 const CUSTOM = 'Personnalisé'
+const profileOf = (settings) =>
+  Object.keys(PROFILES).find((name) => Object.entries(PROFILES[name]).every(([key, value]) => settings[key] === value)) ?? CUSTOM
 // Une liste d'options, un nombre borné, ou un texte libre.
 const FIELDS = {
-  style: { label: 'Profil', options: [...Object.keys(PROFILES), CUSTOM] },
-  validation: { label: 'Validation', options: ['Manuelle', 'Automatique'] },
-  input: { label: 'Dossier d’entrée', wide: true },
-  output: { label: 'Dossier de sortie', wide: true },
+  style: { label: 'Profil', options: Object.keys(PROFILES) },
+  output: { label: 'Copie du GLB', placeholder: 'Aucune · Ex. ~/Modèles' },
   model: { label: 'Modèle d’image', options: ['Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite'] },
   count: { label: 'Propositions', min: 1, max: 8 },
   cut: { label: 'Détourage' },
   gpu: { label: 'Priorité GPU', options: ['L4 → A100', 'A100 → L4', 'L4', 'A100'] },
-  texture: { label: 'Texture (px)', options: ['4096', '2048', '1024'] },
-  faces: { label: 'Cible de décimation', min: 1000, max: 5000000 },
-  clay: { label: 'Rendu argile (px)', options: ['2048', '1024', '4096'] },
-  iou: { label: 'Seuil de silhouette', min: 0, max: 1, step: 0.01 },
-  agent: { label: 'Agent', options: ['Codex', 'Claude', 'Antigravity'] },
+  texture: { label: 'Texture', options: ['1024', '2048', '4096'] },
+  faces: { label: 'Faces cibles', min: 1000, max: 5000000 },
+  clay: { label: 'Rendu argile', options: ['1024', '2048', '4096'] },
+  iou: { label: 'Seuil silhouette', min: 0, max: 1, step: 0.01 },
+  agent: { label: 'Fournisseur', options: ['ChatGPT', 'Claude', 'Gemini'] },
+  agentModel: { label: 'Modèle' }, // options selon le fournisseur : data.agents
+  effort: { label: 'Réflexion' }, // et selon le modèle
   blender: { label: 'Blender' },
   agy: { label: 'Antigravity' },
   chrome: { label: 'Chrome' },
   port: { label: 'Port de Chrome', min: 1, max: 65535 },
   profile: { label: 'Profil Chrome' },
-  notebook: { label: 'Notebook' },
-  remote: { label: 'Dossier Drive' },
-  quality: { label: 'Pipeline TRELLIS.2', options: ['512', '1024_cascade', '1536_cascade'] },
-  retry: { label: 'Nouvel essai GPU (s)', min: 1, max: 7200 },
+  quality: { label: 'TRELLIS.2', options: ['512', '1024_cascade', '1536_cascade'] },
+  retry: { label: 'Pause GPU (s)', min: 1, max: 7200 },
   wait: { label: 'Attente max. (s)', min: 1, max: 86400 },
 }
 
 let screen = 'pipeline',
-  inspected = REBUILD, // étape affichée dans l'inspecteur
   consoleTab = null, // onglet ouvert de la console, ou null
-  shownPass = data.run.pass, // passe affichée dans l'Atelier
+  shownPass = 0, // passe affichée dans l'Atelier
+  latestPass = 0, // la dernière passe connue : l'Atelier la suit s'il l'affichait
+  shownSlug = null, // l'objet affiché au dernier dessin
   reference = 'hero', // ce à quoi l'Atelier la compare
   split = 49, // position du curseur de comparaison, en %
   pickedHero = 1, // choix en cours dans la galerie
   pickedFront = 'front', // choix en cours de l'avant
-  review = {}, // choix en cours des vues : { vue: { attempt, redo, clay } }
-  draft = null // lancement en préparation, pour pouvoir revenir au formulaire
+  review = {} // choix en cours des vues : { vue: { attempt, redo, clay } }
 const opened = new Set() // étapes dépliées
 
 const safe = (s) =>
@@ -105,7 +106,10 @@ const integer = (n) => n.toLocaleString('fr-FR')
 
 const ic = (name, size = 17, cls = '') =>
   `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`
-const pic = (id, alt = '') => `<img draggable="false" src="media/${id}.webp" alt="${safe(alt)}">`
+/** Une image : le serveur donne la liste de celles qui existent, la démonstration les a toutes. */
+const has = (id) => !data.media || id in data.media
+const pic = (id, alt = '') =>
+  has(id) ? `<img draggable="false" src="${data.media ? safe(data.media[id]) : `media/${id}.webp`}" alt="${safe(alt)}">` : `<span class="missing">${safe(alt)}</span>`
 /** `action` : une clé de ACTIONS, suivie si besoin de « -argument ». `label` est du HTML. */
 const btn = (action, icon, label = '', cls = '', title = '', attributes = '') =>
   `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${action}" ${title ? `title="${title}" aria-label="${title}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
@@ -113,7 +117,7 @@ const pressed = (on) => `aria-pressed="${on}"`
 const mark = `<svg width="33" height="36" viewBox="0 0 36 38" fill="currentColor"><path d="M1 10 18 0l17 10-7 4L18 8l-10 6z"/><path d="M1 13l7 4v7l8.5 5V37L1 28zM35 13l-7 4v7l-8.5 5V37L35 28z"/><path d="m18 11 7.5 4.5-7.5 4.3-7.5-4.3zM10.5 18l6 3.5v5l-6-3.5zM25.5 18l-6 3.5v5l6-3.5z"/></svg>`
 /** L'indice de la première étape non terminée, ou -1. */
 const liveStep = () => data.steps.findIndex((step) => step.status !== 'done')
-const runStatus = () => data.steps[liveStep()]?.status ?? 'done'
+const runStatus = () => data.steps[liveStep()]?.status ?? (data.steps.length ? 'done' : 'todo')
 const statusIcon = (status) => ic(STATUS[status].icon, 17, status === 'running' ? 'spin' : '')
 const pill = () => `<span class="pill ${runStatus()}"><i></i>${STATUS[runStatus()].label}</span>`
 /** L'état du travail, ou le bouton qui mène à la question en attente ou à l'erreur. */
@@ -143,32 +147,55 @@ function header() {
       `<a href="#${name}" ${name === screen ? 'aria-current="page"' : ''}>${ic(icon, 16)}${name[0].toUpperCase() + name.slice(1)}</a>`,
   )
   return `<header>
-  <div class="brand">${mark}<span>Model Generator</span><small>V2</small></div>
+  <div class="row"><div class="brand">${mark}<span>Model Generator</span><small>V2</small></div>${assetSelect()}</div>
   <nav aria-label="Écrans">${links.join('')}</nav>
-  <div class="row tools"><span class="demo">Démo</span>${btn('settings', 'Settings2', '', '', 'Réglages globaux')}${btn('new', 'Plus', '<span>Nouvelle génération</span>', 'primary', 'Nouvelle génération')}</div>
+  <div class="row tools">${DEMO ? '<span class="demo">Démo</span>' : ''}${btn('settings', 'SlidersHorizontal', '', 'jump', 'Voir les réglages')}${btn('new', 'Plus', '<span>' + (draft ? 'Mon brouillon' : 'Nouvelle génération') + '</span>', 'primary', 'Nouvelle génération', launching ? 'disabled' : '')}</div>
 </header>`
 }
+/** Les objets, avec leur état s'il demande quelque chose. */
+function assetSelect() {
+  if (!data.asset) return ''
+  const items = data.assets.map(({ slug, name, status }) => ({
+    value: slug, text: name, hint: STATUS[status].label, icon: `<i class="state ${status}"></i>`,
+  }))
+  return listButton('assetSelect', 'Objet affiché', data.asset.slug, items, showAsset)
+}
+/** Le temps écoulé depuis le lancement, ou sa durée. Mis à jour chaque seconde sans redessiner la page. */
+function elapsed() {
+  const { started, ended } = data.run
+  if (!started) return ''
+  const seconds = Math.max(0, Math.round((ended ?? Date.now() / 1000) - started))
+  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60]
+  return (hours ? hours + ':' : '') + pad(minutes) + ':' + pad(seconds % 60)
+}
+setInterval(() => document.querySelectorAll('.elapsed').forEach((time) => (time.textContent = elapsed())), 1000)
+const clock = (icon) => (data.run.started ? `${ic(icon, 15)} <time class="elapsed">${elapsed()}</time>` : '')
+
 function dock() {
-  const { gpu, units, elapsed } = data.run
+  const { gpu } = data.run
   const total = (level) => data.events.filter((event) => event.level === level).length
   const errors = total('error'),
     warnings = total('warning')
-  return `<footer>${btn('logs', 'Terminal', 'Console ' + ic(consoleTab ? 'ChevronDown' : 'ChevronUp', 14), '', '', `aria-expanded="${!!consoleTab}"`)}<span class="sep"></span><span class="${errors ? 'error' : ''}">${ic(errors ? 'TriangleAlert' : 'CircleCheck', 15)} ${plural(errors, 'erreur', 'erreurs')}</span><span class="warning">${ic('TriangleAlert', 15)} ${plural(warnings, 'avertissement', 'avertissements')}</span><div class="grow"></div>${demoMenu()}<span class="sep"></span>${gpu ? `<span>${ic('Cpu', 15)} ${[gpu, units].filter(Boolean).map(safe).join(' · ')}</span>` : ''}<span>${ic('Timer', 15)} ${safe(elapsed)}</span></footer>`
+  const latest = data.events[0]
+  const activity = latest ? btn('console', 'Activity', `<span>${safe(latest.text)}</span>`, 'latest', 'Voir l’activité') : ''
+  const lost = !DEMO && offline ? `<b class="error">Le serveur ne répond pas : relance « uv run main.py ».</b>` : ''
+  return `<footer>${btn('logs', 'Terminal', 'Console ' + ic(consoleTab ? 'ChevronDown' : 'ChevronUp', 14), '', '', `aria-expanded="${!!consoleTab}"`)}<span class="sep"></span><span class="${errors ? 'error' : ''}">${ic(errors ? 'TriangleAlert' : 'CircleCheck', 15)} ${plural(errors, 'erreur', 'erreurs')}</span><span class="warning">${ic('TriangleAlert', 15)} ${plural(warnings, 'avertissement', 'avertissements')}</span>${lost}<div class="grow"></div>${activity}<div class="grow"></div>${DEMO ? demoMenu() + '<span class="sep"></span>' : ''}${gpu ? `<span>${ic('Cpu', 15)} ${safe(gpu)}</span>` : ''}<span>${clock('Timer')}</span></footer>`
 }
 
 // --- Pipeline ---
 /** Les 4 premières propositions, dont toujours celle qui est choisie. */
 function heroThumbs() {
-  const numbers = data.heroes.slice(0, 4).map((_, i) => i + 1)
-  if (data.run.hero > 4) numbers[3] = data.run.hero
+  const { hero } = data.run
+  const numbers = data.heroes.slice(0, 4).map(({ number }) => number)
+  if (hero && !numbers.includes(hero) && has('p' + hero)) numbers[Math.min(3, numbers.length)] = hero
   return numbers.map((n) => 'p' + n)
 }
 /** Les images déjà produites par une étape. */
 function images(i) {
   const { run, steps, views } = data
-  if (i === 0) return heroThumbs()
-  if (i === 1) return steps[1].status === 'done' ? ['raw'] : []
-  if (i === 2) return views.filter((view) => view.attempts.length).map(({ attempts, kept }) => (attempts[kept] ?? attempts.at(-1)).image)
+  if (i === 0) return data.heroes.length ? heroThumbs() : steps[0].status === 'done' ? ['hero'] : []
+  if (i === 1) return steps[1].status === 'done' && has('raw') ? ['raw'] : []
+  if (i === 2) return views.filter(({ image }) => image).map(({ image }) => image)
   return run.pass ? ['r' + run.pass] : []
 }
 function strip(i) {
@@ -194,36 +221,40 @@ function taskList({ tasks, status, finished }) {
   return `<div class="tasklist">${tasks.map(item).join('')}</div>`
 }
 /** L'en-tête d'une carte, laissé ouvert pour y ajouter un bouton. */
-function stepHead(i, end, summary = data.steps[i].summary) {
-  const { name, status, time } = data.steps[i]
-  const text = status === 'todo' ? STATUS.todo.label : summary
-  return `<div class="head"><div class="tile">${ic(STEP_UI[i].icon, 21)}</div>
+function stepHead(i, end) {
+  const { name, status, time, summary } = data.steps[i]
+  const text = status === 'todo' ? STATUS.todo.label : (summary ?? '')
+  return `<div class="head"><div class="tile s${i}">${ic(STEP_UI[i].icon, 21)}</div>
  <div class="grow"><h3><span>${pad(i + 1)}</span> ${safe(name)}</h3><p>${safe(text)}</p></div>
  ${end}<time>${safe(time)}</time>`
 }
+/** Le bouton de l'étape a quelque chose à montrer. */
+const usable = (i) => (i === 0 ? data.heroes.length : images(i).length) > 0
+function rerunButton(i) {
+  if (!i && !data.run.imageModel && !data.heroes.length) return ''
+  return btn('rerun-' + i, 'RotateCcw', '', 'rerun', 'Relancer depuis ' + safe(data.steps[i].name))
+}
 function stepCard(i) {
-  const step = data.steps[i],
-    { status } = step
+  const step = data.steps[i], { status } = step
   if (status === 'todo') return `<article class="stage todo">${stepHead(i, '')}</div></article>`
   if (i === REBUILD) return rebuildStep()
   const { action, actionLabel } = STEP_UI[i]
-  const settings = 'inspect-' + i
   if (status !== 'done')
     return `<article class="stage live ${status}">
- ${stepHead(i, strip(i) + pill())}${btn(settings, 'SlidersHorizontal', '', '', 'Réglages de l’étape')}</div>
- <div class="detail">${taskList(step)}${notice(step)}</div>
- </article>`
+    ${stepHead(i, strip(i) + pill())}${rerunButton(i)}</div>
+    <div class="detail">${taskList(step)}${notice(step)}</div></article>`
   const open = opened.has(i)
+  const preview = usable(i) ? btn(action, '', strip(i), 'previewLink', actionLabel) : strip(i)
   return `<article class="stage">
- ${stepHead(i, strip(i))}${btn('expand-' + i, open ? 'ChevronUp' : 'ChevronDown', '', '', 'Détails de l’étape', `aria-expanded="${open}"`)}</div>
- <div class="detail" ${open ? '' : 'hidden'}>${taskList(step)}
- <div class="row">${btn(settings, 'SlidersHorizontal', 'Réglages', 'border')}${btn(action, 'Eye', actionLabel, 'border')}${btn('rerun-' + i, 'RotateCcw', '', '', 'Relancer ici')}</div></div>
- </article>`
+    ${stepHead(i, preview)}${rerunButton(i)}${btn('expand-' + i, open ? 'ChevronUp' : 'ChevronDown', '', '', 'Détails de l’étape', `aria-expanded="${open}"`)}</div>
+    <div class="detail" ${open ? '' : 'hidden'}>${taskList(step)}
+    <div class="row">${usable(i) ? btn(action, 'Eye', actionLabel, 'border') : ''}${btn('rerun-' + i, 'RotateCcw', 'Relancer ici', 'border')}</div></div>
+    </article>`
 }
 const axes = `<svg class="axes" width="57" height="54" viewBox="0 0 57 54"><g stroke-width="1.5"><path stroke="#68b8ff" d="M25 29V11"/><path stroke="#ef848c" d="M25 29l19 8"/><path stroke="#81d69a" d="M25 29 10 39"/></g><circle cx="25" cy="29" r="3" fill="#aaa"/><g font-size="10" font-weight="600"><text x="22" y="10" fill="#68b8ff">Z</text><text x="45" y="42" fill="#ef848c">X</text><text x="2" y="45" fill="#81d69a">Y</text></g></svg>`
 const NO_PASS = 'Aucune passe pour l’instant'
 function rebuildStep() {
-  const { run, passes, rebuildTasks } = data
+  const { run, passes } = data
   const step = data.steps[REBUILD],
     pass = passes[run.pass - 1]
   const viewport = pass
@@ -231,67 +262,40 @@ function rebuildStep() {
  ${run.model ? btn('viewer', 'Box', 'Vue 3D', 'overlay') : ''}${btn('image-r' + run.pass, 'Maximize2', '', 'overlay expand', 'Agrandir le rendu')}`
     : `<p class="empty">${NO_PASS}</p>`
   const metrics = pass
-    ? `<div class="metrics"><span>${ic('Triangle', 15)} ${integer(pass.triangles)} triangles</span>${pass.pieces ? `<span>${ic('Component', 15)} ${pass.pieces} pièces</span>` : ''}<span>${ic('ScanLine', 16)} ${percent(pass.score)} de recouvrement</span></div>`
+    ? `<div class="metrics"><span>${ic('Triangle', 15)} ${integer(pass.triangles)} triangles</span><span>${ic('ScanLine', 16)} ${percent(pass.score)} de recouvrement</span></div>`
     : ''
-  const isDone = (task) => step.status === 'done' || run.pass >= task.until
-  const current = rebuildTasks.find((task) => !isDone(task))
-  const task = (item) => {
-    const state = isDone(item) ? 'done' : item === current ? step.status : 'todo'
-    return `<div class="${item === current ? 'last' : state}">${statusIcon(state)}${safe(item.name)}</div>`
+  const task = (name, i) => {
+    const current = step.status !== 'done' && i === step.finished
+    const state = step.status === 'done' || i < step.finished ? 'done' : current ? step.status : 'todo'
+    return `<div class="${current ? 'last' : state}">${statusIcon(state)}${safe(name)}</div>`
   }
-  const summary = `${pass ? `Passe ${pad(run.pass, 3)} · ` : ''}${run.agent} + Blender`
   return `<article class="stage live ${step.status}">
- ${stepHead(REBUILD, pill(), summary)}${btn('inspect-' + REBUILD, 'SlidersHorizontal', '', '', 'Réglages de reconstruction')}</div>
+ ${stepHead(REBUILD, pill())}${rerunButton(REBUILD)}</div>
  <div class="actbody">
  <div class="viewport">
  ${viewport}
  </div><div class="subtasks">
  <h4>Progression</h4>
- ${rebuildTasks.map(task).join('')}
+ ${step.tasks.map(task).join('')}
  ${btn('atelier', 'Columns2', 'Comparer les passes', 'border')}
  </div></div>
  ${notice(step)}${metrics}
  </article>`
 }
-function field(key, values = data.settings) {
-  const { label, options, min, max, step = 1, wide } = FIELDS[key],
-    value = values[key]
-  const input = options
-    ? `<select name="${key}">${[...new Set([...options, value])].map((option) => `<option ${value === option ? 'selected' : ''}>${safe(option)}</option>`).join('')}</select>`
-    : `<input name="${key}" value="${safe(value)}" required ${min === undefined ? 'pattern=".*\\S.*"' : `type="number" min="${min}" max="${max}" step="${step}"`}>`
-  return `<label class="${wide ? 'dir' : ''}">${label}${input}</label>`
-}
-/** La valeur d'un champ, dans son type d'origine. */
-const typed = (key, value) => (FIELDS[key].min === undefined ? value.trim() : Number(value))
-
-function inspector() {
-  const { settings, events, steps } = data
-  const folder = (key, icon, label) =>
-    `<button type="button" data-a="dirs">${ic(icon)}<span>${label}<b>${safe(settings[key])}</b></span>${ic('ChevronRight', 15)}</button>`
-  return `<aside class="inspector"><section>
- <div class="row"><h2>Inspecteur</h2><div class="grow"></div>${btn('settings', 'SlidersHorizontal', '', '', 'Tous les réglages')}</div>
- <select aria-label="Étape à configurer" id="stepSelect">${steps.map((step, i) => `<option value="${i}" ${i === inspected ? 'selected' : ''}>${pad(i + 1)} · ${safe(step.name)}</option>`).join('')}</select>
- <div class="inline">${STEP_UI[inspected].settings.map((key) => field(key)).join('')}</div>
- <h4>Dossiers</h4>
- ${folder('input', 'FolderInput', 'Entrée')}${folder('output', 'FolderOutput', 'Sortie')}
- </section>
- <section class="feed"><div class="row"><h2>Activité</h2><div class="grow"></div>${btn('console', 'ArrowUpRight', '', '', 'Ouvrir la console')}</div>
- ${events
-   .slice(0, 5)
-   .map(
-     ({ time, text, tool }) =>
-       `<div class="event"><span>${safe(text)}<small>${safe(tool)}</small></span><time>${safe(time)}</time></div>`,
-   )
-   .join('')}
- </section></aside>`
-}
 function pipeline() {
-  const { asset, run, steps } = data
+  if (draft) return `<div class="pipeline">${preparation()}${inspector()}</div>`
+  if (!data.asset) {
+    if (!data.settings.model) return nothing()
+    return `<div class="pipeline"><main class="welcome"><div>${mark}<h1>Aucun objet pour l’instant</h1>
+      <p>Décris ton premier objet et ajoute des images de référence.</p>
+      ${btn('new', 'Plus', 'Nouvelle génération', 'primary')}</div></main>${inspector()}</div>`
+  }
+  const { asset, steps } = data
   const finished = steps.filter((step) => step.status === 'done').length
   return `<div class="pipeline"><main><div class="track">
  <div class="row heading"><div class="grow"><div class="crumb">${ic('FolderOpen', 15)} Objets ${ic('ChevronRight', 14)} ${safe(asset.slug)}</div><h1>${safe(asset.name)}</h1></div>
  ${btn('history', 'History', '', 'border', 'Historique')}${btn('files', 'Folder', '', 'border', 'Fichiers')}${controls()}</div>
- <div class="row overall"><b>${finished} sur ${steps.length} étapes terminées</b><div class="bars">${steps.map((step) => `<i class="${step.status}"></i>`).join('')}</div>${ic('Clock3', 15)} <time>${safe(run.elapsed)}</time></div>
+ <div class="row overall"><b>${finished} sur ${steps.length} étapes terminées</b><div class="bars">${steps.map((step) => `<i class="${step.status}"></i>`).join('')}</div>${clock('Clock3')}</div>
  ${steps.map((_, i) => stepCard(i)).join('')}
  </div></main>${inspector()}</div>`
 }
@@ -316,11 +320,10 @@ function curve() {
  ${dots.join('')}</svg>`
 }
 function critiqueSummary() {
-  const { critiques } = data
-  if (!critiques.length) return '<p>La première critique intervient après les formes secondaires.</p>'
-  const latest = critiques.findLast((critique) => critique.from <= shownPass)
-  return `${btn('critique', '', `<span>${ic('MessageSquareText', 18)} ${plural(critiques.length, 'critique reçue', 'critiques reçues')}</span>${ic('ArrowUpRight', 17)}`, 'review')}
- <p>${latest ? safe(latest.advice) : `Rien sur la passe ${pad(shownPass)} ni sur les précédentes.`}</p>`
+  const { critiques, report } = data
+  const entry = (action, icon, label) => btn(action, '', `<span>${ic(icon, 18)} ${label}</span>${ic('ArrowUpRight', 17)}`, 'review')
+  const list = critiques.length ? entry('critique', 'MessageSquareText', plural(critiques.length, 'critique reçue', 'critiques reçues')) : '<p>Aucune critique pour l’instant.</p>'
+  return list + (report ? entry('report', 'FileText', 'Rapport de l’agent') : '')
 }
 function atelier() {
   const { run, passes } = data
@@ -336,7 +339,9 @@ function atelier() {
  <div class="row atop"><h1>${safe(data.asset.name)}</h1>${btn('history', 'History', '', '', 'Historique')}<div class="grow"></div>
  ${run.model ? btn('viewer', 'Box', 'Modèle 3D', 'border') + btn('download', 'Download', 'GLB', 'primary') : callout()}</div>
  <div class="compare" style="--at:${split}%">
- <div class="comphead"><select aria-label="Référence à comparer" id="reference">${references.map(([id, label]) => `<option value="${id}" ${id === reference ? 'selected' : ''}>${label}</option>`).join('')}</select><b>Passe ${pad(shownPass)}</b></div>
+ <div class="comphead">${listButton('reference', 'Référence à comparer', reference,
+    references.map(([value, text]) => ({ value, text, icon: ic(value === 'hero' ? 'Image' : 'Box', 16) })),
+    (value) => { reference = value; render() })}<b>Passe ${pad(shownPass)}</b></div>
  <div class="half">${pic('r' + shownPass, 'Rendu de la passe ' + shownPass)}</div><div class="half before">${pic(reference, 'Référence')}</div>
  <div class="handle">${ic('ChevronsLeftRight', 23)}</div>
  <input id="scrub" aria-label="Séparation des deux rendus" type="range" min="0" max="100" step="any" value="${split}">
@@ -345,7 +350,7 @@ function atelier() {
  <div class="row hist"><h3>Historique des passes</h3><div class="grow"></div><small>${pad(shownPass)} / ${pad(passes.length)}</small>${btn('prev', 'ArrowLeft', '', 'border', 'Passe précédente')}${btn('next', 'ArrowRight', '', 'border', 'Passe suivante')}</div>
  <div class="film">${film.join('')}</div></section>
  <aside class="report"><div class="row"><h4>Reconstruction</h4>${btn('inspect-' + REBUILD, 'SlidersHorizontal', '', '', 'Paramètres')}</div>
- <h2><span>${pad(shownPass)}</span> ${safe(pass.name)}</h2><p>${safe(pass.info)}</p>
+ <h2>Passe <span>${pad(shownPass)}</span></h2>
  <div class="stats"><h4>Silhouette du héros</h4><strong>${percent(pass.score)}</strong>${curve()}
  <div class="row"><span>Triangles</span><b>${integer(pass.triangles)}</b></div><div class="row"><span>Pièces non étanches</span><b>${pass.open}</b></div></div>
  <h4>Avis de l’agent</h4>
@@ -359,9 +364,9 @@ const consoleTabs = () => ({
   Activité: () => true,
   Flow: (event) => event.tool === 'Flow',
   Colab: (event) => event.tool === 'Colab',
-  [data.run.agent]: (event) => event.tool === data.run.agent,
   Blender: (event) => event.tool === 'Blender',
-  Avertissements: (event) => event.level !== undefined,
+  Reconstruction: (event) => event.tool === 'Reconstruction',
+  Avertissements: (event) => !!event.level,
 })
 function consolePanel() {
   const tabs = consoleTabs()
@@ -386,6 +391,7 @@ function preserving(draw) {
         : null
   const rank = selector ? [...document.querySelectorAll(selector)].indexOf(focused) : -1
   const offsets = SCROLLERS.map((s) => $(s)?.scrollTop)
+  const selection = [focused.selectionStart, focused.selectionEnd] // sans valeur dans un champ numérique
   draw()
   SCROLLERS.forEach((s, i) => {
     if (offsets[i] && $(s)) $(s).scrollTop = offsets[i]
@@ -394,25 +400,42 @@ function preserving(draw) {
   const same = selector ? document.querySelectorAll(selector) : []
   const next = same[rank] ?? same[0] ?? (dialog.open ? $('[data-a=close]') : $('nav [aria-current]'))
   next?.focus({ preventScroll: true })
+  if (next?.matches('.inline input')) next.selectionStart === null ? next.select() : next.setSelectionRange(...selection)
 }
 /** Une passe affichée ou comparée a pu disparaître des données. */
 function checkSelection() {
-  const { passes, run } = data
-  if (!passes[shownPass - 1]) shownPass = run.pass
+  const { passes, run, asset } = data
+  if (asset?.slug !== shownSlug) {
+    // Un autre objet : rien de ce qui était choisi ou ouvert ne le concerne.
+    if (shownSlug && dialog.open) dialog.close()
+    shownPass = 0
+    reference = 'hero'
+    opened.clear()
+  }
+  if (!passes[shownPass - 1] || shownPass === latestPass) shownPass = run.pass ?? 0
+  latestPass = run.pass ?? 0
+  shownSlug = asset?.slug ?? null
   if (+reference.slice(1) > passes.length) reference = 'hero'
 }
 function render() {
+  closeList()
+  lists.clear()
   checkSelection()
-  document.title = (runStatus() === 'waiting' ? 'À toi · ' : '') + 'Model Generator'
+  document.title = (data.assets.some(({ status }) => status === 'waiting') ? 'À toi · ' : '') + 'Model Generator'
   preserving(() => {
     const wanted = location.hash.slice(1)
     screen = wanted in SCREENS ? wanted : 'pipeline'
     document.documentElement.className = screen
-    app.innerHTML = header() + { pipeline, graphe: graph, atelier }[screen]() + dock() + (consoleTab ? consolePanel() : '')
+    app.innerHTML = header() + (screen === 'pipeline' || data.asset ? { pipeline, graphe: graph, atelier }[screen]() : nothing()) + dock() + (consoleTab ? consolePanel() : '')
   })
-  if (screen === 'graphe') graphEvents()
+  if (screen === 'graphe' && data.asset) graphEvents()
+  if (screen === 'pipeline' && draft) previewReferences()
   const thumb = $('.film [aria-pressed=true]')
   if (thumb) thumb.parentElement.scrollLeft = thumb.offsetLeft - thumb.parentElement.clientWidth / 2
+}
+const nothing = () => {
+  const text = !DEMO && offline ? 'Le serveur ne répond pas. Relance « uv run main.py ».' : !DEMO && !received ? 'Chargement…' : 'Aucun objet pour l’instant.'
+  return `<main><p class="empty">${text}</p></main>`
 }
 let toastTimer
 function notify(text) {
@@ -435,48 +458,8 @@ function popup(title, body, cls = '') {
 const footer = (...buttons) => `<div class="dfoot">${buttons.join('')}</div>`
 const cancel = () => btn('close', '', 'Annuler')
 const submit = (label) => `<button class="primary">${label}</button>`
-const NOTE =
-  '<p class="note">Maquette locale · Les changements restent dans cette démo jusqu’au rechargement.</p>'
-
 function confirmation(title, text, action, label) {
   popup(title, `<p>${text}</p>${footer(cancel(), btn(action, '', label, 'primary'))}`)
-}
-/** Une fenêtre de réglages. `groups` : [titre, champs]. L'envoi est traité par SUBMIT[kind]. */
-function settingsForm(kind, title, groups, { before = '', values, label = 'Appliquer' } = {}) {
-  const group = ([name, keys]) =>
-    `<div class="formgroup">${name ? `<h4>${name}</h4>` : ''}<div class="fields">${keys.map((key) => field(key, values)).join('')}</div></div>`
-  popup(
-    title,
-    `${NOTE}<form data-kind="${kind}">${before}${groups.map(group).join('')}${footer(cancel(), submit(label))}</form>`,
-  )
-}
-function newForm() {
-  settingsForm(
-    'new',
-    'Nouvelle génération',
-    [
-      ['Configuration', ['style', 'validation', 'model', 'count', 'texture', 'agent', 'gpu']],
-      ['Dossiers', ['input', 'output']],
-    ],
-    {
-      before: `<label>Objets à créer<input required pattern=".*\\S.*" name="subject" value="${safe(draft?.subject ?? '')}" placeholder="Ex. Robot guerrier, coffre en bois"></label><label class="upload">${ic('ImagePlus')} Ajouter des images de référence<input type="file" id="refs" name="refs" accept="image/png,image/jpeg,image/webp" multiple></label><div id="refstrip"></div>`,
-      values: { ...data.settings, ...draft },
-      label: 'Prévisualiser le lancement',
-    },
-  )
-  if (draft?.files.length) {
-    $('#refs').files = draft.files
-    showReferences()
-  }
-}
-function showReferences() {
-  const images = [...$('#refs').files].map((file) => {
-    const image = new Image()
-    image.src = URL.createObjectURL(file)
-    image.onload = image.onerror = () => URL.revokeObjectURL(image.src)
-    return image
-  })
-  $('#refstrip').replaceChildren(...images)
 }
 function restartForm() {
   const { run, passes, asset } = data
@@ -488,7 +471,7 @@ function restartForm() {
   const single = next === last && !model
   popup(
     `Repartir de la passe ${pad(shownPass)}`,
-    `<form data-kind="restart"><p>L’agent reprend le script de cette passe et sait où il en est dans la procédure.${runStatus() === 'running' ? ' Le travail en cours sera arrêté.' : ''}</p>
+    `<form data-kind="restart"><input type="hidden" name="pass" value="${shownPass}"><p>L’agent reprend le script de cette passe et sait où il en est dans la procédure.${data.busy || runStatus() === 'running' ? ' Le travail en cours sera arrêté, même sur un autre objet.' : ''}</p>
  ${removed ? `<p>${removed[0].toUpperCase() + removed.slice(1)} ${single ? 'va' : 'vont'} dans <code>${safe(asset.slug)}/archives/</code>, que l’agent ne voit pas. Tu pourras ${single ? 'la' : 'les'} récupérer.</p>` : ''}
  <label>Message pour l’agent (facultatif)<textarea name="message" rows="4" placeholder="Ex. Affine la lame, et garde les pieds comme ils sont."></textarea></label>
  ${footer(cancel(), submit('Relancer l’agent'))}</form>`,
@@ -497,29 +480,30 @@ function restartForm() {
 function seriesForm() {
   popup(
     'Nouvelle série d’images',
-    `<form data-kind="series"><p>Les images déjà proposées restent disponibles.</p><label>Sujet<input required pattern=".*\\S.*" name="subject" value="${safe(data.asset.name)}"></label>${footer(btn('gallery', '', 'Retour'), submit('Demander une série'))}</form>`,
+    `<form data-kind="series"><p>Les images déjà proposées restent disponibles.${data.run.hero ? ` Une autre série ${ARCHIVED}` : ''}</p><label>Sujet<input required pattern=".*\\S.*" name="subject" value="${safe(data.asset.name)}"></label>${footer(btn('gallery', '', 'Retour'), submit('Demander une série'))}</form>`,
   )
 }
+const ARCHIVED = 'envoie le brut, les vues et la reconstruction dans <code>archives/</code>, puis les refait.'
 function heroGallery() {
-  pickedHero = data.run.hero ?? 1
-  const choice = (name, i) =>
-    `<button type="button" data-a="pick-${i + 1}" ${pressed(i + 1 === pickedHero)}>${pic('p' + (i + 1))}<span>${pad(i + 1)} · ${safe(name)}</span></button>`
+  pickedHero = data.run.hero ?? data.heroes[0]?.number
+  const choice = ({ number, name }) =>
+    `<button type="button" data-a="pick-${number}" ${pressed(number === pickedHero)}>${pic('p' + number)}<span>${pad(number)} · ${safe(name)}</span></button>`
   popup(
     'Choisir le héros',
-    `<p>${safe(data.run.imageModel)} · ${plural(data.heroes.length, 'proposition', 'propositions')}</p><div class="choices">${data.heroes.map(choice).join('')}</div><p>Dans la démo, la suite montre toujours l’Éclaireur Mantis.</p>${footer(btn('series', 'RefreshCw', 'Autre série', 'border'), btn('keep', 'Check', 'Valider le héros', 'primary'))}`,
+    `<p>${safe(data.run.imageModel)} · ${plural(data.heroes.length, 'proposition', 'propositions')}</p><div class="choices">${data.heroes.map(choice).join('')}</div>${data.run.hero ? `<p>Changer de héros ou de série ${ARCHIVED}</p>` : ''}${footer(btn('series', 'RefreshCw', 'Autre série', 'border'), btn('keep', 'Check', 'Valider le héros', 'primary'))}`,
     'wide',
   )
 }
 function loginForm() {
   popup(
     'Connecte-toi à Google',
-    `<ol class="howto"><li>Va dans la fenêtre Chrome qui vient de s’ouvrir.</li><li>Connecte-toi au compte qui a ton abonnement à Flow.</li><li>C’est tout : la pipeline le détecte et continue seule.</li></ol><p>Sans connexion au bout de 5 min, l’étape s’arrête et tu pourras la relancer.</p>${footer(btn('close', '', 'Fermer'), btn('reply-login', '', 'Simuler la connexion', 'primary'))}`,
+    `<ol class="howto"><li>Va dans la fenêtre Chrome qui vient de s’ouvrir.</li><li>Connecte-toi au compte qui a ton abonnement à Flow.</li><li>C’est tout : la pipeline le détecte et continue seule.</li></ol><p>Sans connexion au bout de 5 min, l’étape s’arrête et tu pourras la relancer.</p>${footer(btn('close', '', 'Fermer'), DEMO ? btn('reply-login', '', 'Simuler la connexion', 'primary') : '')}`,
   )
 }
 function driveForm() {
   popup(
     'Autorise l’accès à Drive',
-    `<ol class="howto"><li>Google a ouvert une page dans ton navigateur. Sinon, ${btn('drive', '', 'ouvre-la ici', 'link')}.</li><li>Choisis le compte où se trouve ton Drive, puis accepte.</li><li>Reviens ici et confirme.</li></ol><p>Sans réponse au bout de 5 min, le GPU est rendu et l’étape s’arrête.</p>${footer(cancel(), btn('reply-drive', 'Check', 'J’ai autorisé l’accès', 'primary'))}`,
+    `<ol class="howto"><li>Google a ouvert une page dans ton navigateur. Sinon, <a class="link" target="_blank" rel="noreferrer" href="${safe(data.question?.url ?? '#')}">ouvre-la ici</a>.</li><li>Choisis le compte où se trouve ton Drive, puis accepte.</li><li>Reviens ici et confirme.</li></ol><p>Sans réponse au bout de 5 min, le GPU est rendu et l’étape s’arrête.</p>${footer(cancel(), btn('reply-drive', 'Check', 'J’ai autorisé l’accès', 'primary'))}`,
   )
 }
 function frontForm() {
@@ -547,7 +531,7 @@ function drawViews() {
     const shown = attempts[attempt]
     const low = shown?.score < threshold
     const tries = attempts.length > 1 ? attempts.map((_, i) => btn(`attempt-${id}-${i}`, '', `Essai ${i + 1}`, '', '', pressed(i === attempt))) : []
-    return `<figure class="${redo ? 'redo' : ''}"><button type="button" class="compareView" data-a="clay-${id}" aria-label="${label} : comparer au rendu argile" ${pressed(clay)}>${pic(clay ? 'clay_' + id : shown.image, label)}<em>${clay ? 'Rendu argile' : 'Vue peinte'}</em></button>
+    return `<figure class="${redo ? 'redo' : ''}"><button type="button" class="compareView" data-a="clay-${id}" aria-label="${label} : comparer au rendu argile" ${pressed(clay)}>${pic(clay || !shown ? 'clay_' + id : shown.image, label)}<em>${clay || !shown ? 'Rendu argile' : 'Vue peinte'}</em></button>
  <figcaption><b>${label}</b><span class="${low ? 'low' : ''}">${shown ? `${low ? ic('TriangleAlert', 14) : ''} silhouette ${ratio(shown.score)}` : 'aucun essai'}</span></figcaption>
  <div class="row">${btn('redo-' + id, 'RefreshCw', 'Repeindre', 'border', '', pressed(redo) + (attempts.length ? '' : ' disabled'))}${tries.join('')}</div></figure>`
   }
@@ -562,19 +546,21 @@ const FILTERS = { flow: ['Flow', ''], clay: ['Argile', 'clay_'], grid: ['Grille'
 function faceGallery(filter) {
   const prefix = FILTERS[filter][1]
   const tabs = Object.entries(FILTERS).map(([key, [label]]) => btn('filter-' + key, '', label, '', '', pressed(key === filter)))
+  const shown = FACES.filter(([id]) => has(prefix + id))
   const face = ([id, label]) =>
     `<button type="button" data-a="image-${prefix + id}">${pic(prefix + id)}<span>${label} ${ic('Maximize2', 14)}</span></button>`
-  popup('Vues de détail', `<div class="row">${tabs.join('')}</div><div class="choices faces">${FACES.map(face).join('')}</div>`, 'wide')
+  popup('Vues de détail', `<div class="row">${tabs.join('')}</div><div class="choices faces">${shown.map(face).join('') || '<p>Aucune image pour l’instant.</p>'}</div>`, 'wide')
 }
 function fileList() {
   const { asset, run, heroes, passes, critiques } = data
   const files = [
     heroes.length && ['gallery', 'Images', 'proposals/', plural(heroes.length, 'image', 'images')],
     run.hero && ['image-hero', 'Image', 'hero_cut.png', 'Héros'],
-    images(1).length && ['image-raw', 'Box', 'trellis/trellis2_1024/raw.glb', 'Aperçu'],
+    images(1).length && ['image-raw', 'Box', 'trellis/', 'Aperçu'],
     images(2).length && ['faces', 'Images', 'views/', plural(images(2).length, 'vue', 'vues')],
     passes.length && ['atelier', 'History', 'rebuild/passes/', plural(passes.length, 'passe', 'passes')],
-    critiques.length && ['critique', 'FileText', 'rebuild/critique_*.md', 'Synthèse'],
+    critiques.length && ['critique', 'FileText', 'rebuild/critique_*.md', plural(critiques.length, 'critique', 'critiques')],
+    data.report && ['report', 'FileText', 'rebuild/report.md', 'Rapport'],
     run.model && ['viewer', 'Box', 'rebuild/model.glb', 'Vue 3D'],
   ].filter(Boolean)
   popup(
@@ -583,40 +569,37 @@ function fileList() {
   )
 }
 function historyList() {
-  const pass = ({ name, score }, i) =>
-    btn('pass-' + (i + 1), 'History', `${pad(i + 1)} · ${safe(name)}<small>${percent(score)}</small>`)
+  const pass = ({ score }, i) =>
+    btn('pass-' + (i + 1), 'History', `Passe ${pad(i + 1)}<small>${percent(score)}</small>`)
   popup(`Historique · ${safe(data.asset.name)}`, `<div class="files">${data.passes.map(pass).join('') || `<p>${NO_PASS}</p>`}</div>`)
 }
 function critiqueList() {
-  const critique = ({ pass, text }, i) =>
-    `<h3>${pad(i + 1)} · Passe ${pad(pass, 3)}</h3><p>${safe(text)}</p>${btn('pass-' + pass, 'Columns2', 'Examiner la passe ' + pad(pass), 'border')}`
+  const critique = ({ number, pass, text }) =>
+    `<h3>Critique ${number}</h3><p class="plain">${safe(text)}</p>${data.passes[pass - 1] ? btn('pass-' + pass, 'Columns2', 'Examiner la passe ' + pad(pass), 'border') : ''}`
   popup('Critiques indépendantes', `<div class="crit">${data.critiques.map(critique).join('') || '<p>Aucune critique pour l’instant.</p>'}</div>`)
 }
 
 // --- Modèle 3D ---
-let viewer = null,
-  scripts = null
+let viewer = null
+const scripts = {}
 function closeViewer() {
   viewer?.dispose()
   viewer = null
 }
-/** Le modèle et le visualiseur pèsent 7,5 Mo : chargés au premier besoin seulement. */
-function loadScripts() {
-  const load = (src) =>
-    new Promise((resolve, reject) => {
-      const script = document.createElement('script')
-      script.src = src
-      script.onload = resolve
-      script.onerror = () => reject(new Error('Fichier introuvable : ' + src))
-      document.head.append(script)
-    })
-  scripts ??= Promise.all(['media/robot.js', 'vendor/viewer.js'].map(load)).catch((error) => {
-    scripts = null // un échec passager ne doit pas bloquer les essais suivants
-    throw error
+/** Un script lourd, chargé au premier besoin seulement. */
+function loadScript(src) {
+  scripts[src] ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = src
+    script.onload = resolve
+    script.onerror = () => {
+      delete scripts[src] // un échec passager ne doit pas bloquer les essais suivants
+      reject(new Error('Fichier introuvable : ' + src))
+    }
+    document.head.append(script)
   })
-  return scripts
+  return scripts[src]
 }
-const modelBytes = () => Uint8Array.from(atob(window.robotGLB), (c) => c.charCodeAt(0))
 async function showModel() {
   popup(
     `${safe(data.asset.name)} · Modèle livré`,
@@ -625,9 +608,9 @@ async function showModel() {
   )
   const target = $('.model')
   try {
-    await loadScripts()
+    const [model] = await Promise.all([modelBytes(), loadScript('vendor/viewer.js')])
     if (!target.isConnected) return
-    const created = await window.displayModel(target, modelBytes().buffer)
+    const created = await window.displayModel(target, model)
     if (target.isConnected) viewer = created
     else created.dispose()
   } catch (error) {
@@ -636,15 +619,16 @@ async function showModel() {
   }
 }
 async function downloadModel() {
+  let model
   try {
-    await loadScripts()
+    model = await modelBytes()
   } catch (error) {
     console.error(error)
     notify('Impossible de charger le fichier GLB.')
     return
   }
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([modelBytes()], { type: 'model/gltf-binary' }))
+  link.href = URL.createObjectURL(new Blob([model], { type: 'model/gltf-binary' }))
   link.download = data.asset.slug + '.glb'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
@@ -681,8 +665,9 @@ const ACTIONS = {
     dialog.close()
     send('stop')
   },
-  resume() {
+  async resume() {
     dialog.close()
+    if (pending && await saving) return
     send('resume')
   },
   answer() {
@@ -694,7 +679,6 @@ const ACTIONS = {
     dialog.close()
     send(name)
   },
-  drive: () => notify('La page de Google s’ouvrirait ici.'),
   face(id, button) {
     pickedFront = id
     press(button)
@@ -724,32 +708,62 @@ const ACTIONS = {
       redo: choices.filter(([, { redo }]) => redo).map(([id]) => id),
     })
   },
-  rerun: (i) =>
-    confirmation(
-      `Relancer « ${safe(data.steps[i].name)} » ?`,
-      `À refaire : ${data.steps
-        .slice(i)
-        .map((step) => safe(step.name))
-        .join(', ')}. Dans la démo, aucune étape ne sera exécutée.`,
-      'reply-rerun',
-      'Simuler la reprise',
-    ),
+  rerun(i) {
+    const affected = data.steps.slice(i).filter(({ status }) => status !== 'todo')
+    const names = affected.map((step) => safe(step.name)).join(' · ')
+    const message = data.busy ? 'Le travail en cours sera arrêté pour tous les objets. ' : ''
+    const confirm = btn('again-' + i + (data.busy ? '-stop' : ''), 'RotateCcw', data.busy ? 'Arrêter et relancer' : 'Relancer', 'primary')
+    popup(
+      `Relancer depuis « ${safe(data.steps[i].name)} » ?`,
+      `<p>${message}Les résultats de <b>${safe(data.asset.name)}</b> pour ces étapes seront archivés dans <code>archives/</code> avant de les refaire avec les réglages actuels.</p>
+       <div class="affected">${names}</div>${footer(cancel(), confirm)}`,
+    )
+  },
+  async again(argument) {
+    const [i, stop] = argument.split('-')
+    const asset = data.asset.slug
+    dialog.close()
+    if (pending && await saving) return
+    if (stop && data.busy && await send('stop', { asset })) return
+    await send('rerun', { asset, step: +i })
+  },
   restart: restartForm,
   // Réglages
-  settings: () =>
-    settingsForm('settings', 'Réglages', [
-      ['Profil', ['style', 'validation']],
-      ['Dossiers', ['input', 'output']],
-      ...data.steps.map((step, i) => [safe(step.name), STEP_UI[i].settings]),
-      ['Services', SERVICES],
-    ]),
-  inspect: (i) => settingsForm('settings', safe(data.steps[i].name), [['', STEP_UI[i].settings]]),
-  dirs: () => settingsForm('settings', 'Dossiers', [['', ['input', 'output']]]),
+  settings: () => inspect(),
+  inspect,
+  list: openList,
+  adjust,
+  choose(argument) {
+    const [key, index] = argument.split('-')
+    const value = FIELDS[key].options[index]
+    if (key === 'agent') chooseAgent({ agent: value })
+    else saveSettings({ [key]: value })
+  },
+  services() {
+    servicesOpen = !servicesOpen
+    render()
+    $('.advanced')?.scrollIntoView({ block: 'nearest' })
+  },
   new() {
-    draft = null
-    newForm()
+    if (launching) return
+    if (data.busy) return notify('Un travail est en cours. Arrête-le avant de créer un autre lot.')
+    if (draft && screen !== 'pipeline') location.hash = 'pipeline'
+    else newForm()
+  },
+  addObject: () => addObject(),
+  removeObject(_, button) {
+    const row = button.closest('.object')
+    const next = row.nextElementSibling ?? row.previousElementSibling
+    row.remove()
+    numberObjects()
+    next.querySelector('input').focus()
   },
   edit: newForm,
+  discard() {
+    draft = null
+    render()
+  },
+  launch,
   // Navigation
   expand(i) {
     if (!opened.delete(+i)) opened.add(+i)
@@ -775,6 +789,7 @@ const ACTIONS = {
   files: fileList,
   history: historyList,
   critique: critiqueList,
+  report: () => popup('Rapport de l’agent', `<p class="plain">${safe(data.report)}</p>`),
   image: (id) => popup('Aperçu', `<div class="preview">${pic(id, 'Aperçu du fichier sélectionné')}</div>`, 'wide'),
   faces: () => (data.steps[liveStep()]?.question === 'views' ? viewsForm() : faceGallery('flow')),
   filter: faceGallery,
@@ -785,6 +800,7 @@ const ACTIONS = {
   },
   keep() {
     dialog.close()
+    if (pickedHero === data.run.hero) return
     send('hero', { number: pickedHero })
   },
   series: seriesForm,
@@ -808,41 +824,14 @@ const ACTIONS = {
 }
 /** L'envoi des formulaires, par data-kind. */
 const SUBMIT = {
-  settings(form) {
-    const { settings } = data
-    for (const [key, text] of form) {
-      const value = typed(key, text)
-      if (key in PROFILES.Rapide && !form.has('style') && value !== settings[key]) settings.style = CUSTOM
-      settings[key] = value
-    }
-    dialog.close()
-    render()
-    send('settings', settings)
-  },
-  new(form, element) {
-    draft = { files: element.elements.refs.files }
-    form.delete('refs')
-    for (const [key, value] of form) draft[key] = key === 'subject' ? value.trim() : typed(key, value)
-    const lines = [
-      ['Objets', draft.subject],
-      ['Références', draft.files.length || 'Aucune'],
-      ['Images', `${plural(draft.count, 'proposition', 'propositions')} par objet, ${draft.model}`],
-      ['Brut 3D', `GPU ${draft.gpu}, texture ${draft.texture} px`],
-      ['Agent', draft.agent],
-      ['Sortie', draft.output],
-    ]
-    popup(
-      'Prêt à lancer',
-      `<dl class="summary">${lines.map(([label, value]) => `<dt>${label}</dt><dd>${safe(value)}</dd>`).join('')}</dl><p>Dans la démo, aucune tâche réelle ne sera lancée.</p>${footer(btn('edit', '', 'Modifier'), btn('reply-launch', '', 'Simuler le lancement', 'primary'))}`,
-    )
-  },
+  new: prepare,
   series(form) {
     dialog.close()
     send('series', { subject: form.get('subject').trim() })
   },
   restart(form) {
     dialog.close()
-    send('restart', { pass: shownPass, message: form.get('message').trim() })
+    send('restart', { pass: Number(form.get('pass')), message: form.get('message').trim() })
   },
 }
 
@@ -851,27 +840,7 @@ document.addEventListener('click', (e) => {
   if (button) {
     const [, name, argument] = button.dataset.a.match(/^(\w+)-?(.*)$/)
     ACTIONS[name](argument, button)
-  } else e.target.closest('.stage:not(.live) .head')?.querySelector('[data-a^=expand]').click()
-})
-document.addEventListener('change', ({ target }) => {
-  const { id, name, form, value } = target
-  if (id === 'stepSelect') {
-    inspected = +value
-    preserving(() => ($('.inspector').outerHTML = inspector()))
-  } else if (id === 'reference') {
-    reference = value
-    render()
-  } else if (id === 'refs') showReferences()
-  else if (target.closest('.inline')) {
-    // Sans redessiner : le bouton que l'on est en train de cliquer disparaîtrait avant de recevoir le clic.
-    if (!target.reportValidity()) return
-    data.settings[name] = typed(name, value)
-    if (name in PROFILES.Rapide) data.settings.style = CUSTOM
-  } else if (form?.elements.style) {
-    if (name in PROFILES.Rapide) form.elements.style.value = CUSTOM
-    if (name === 'style')
-      for (const [key, preset] of Object.entries(PROFILES[value] ?? {})) form.elements[key].value = preset
-  }
+  } else e.target.closest('.stage:not(.live) .head')?.querySelector('[data-a^=expand]')?.click()
 })
 document.addEventListener('input', ({ target }) => {
   if (target.id === 'scrub') setSplit(target.value)

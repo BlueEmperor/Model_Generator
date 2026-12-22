@@ -5,8 +5,8 @@ from pathlib import Path
 
 from PIL import Image
 
-import board
 import config
+import link
 from services import blender
 from state import save_png
 from steps import trellis
@@ -23,14 +23,14 @@ def run(assets: list[Path]) -> None:
     ready = [a for a in assets if trellis.raw_glb(a) and any((a / f).is_file() for f in ("hero.png", "hero_cut.png"))]
     for a in assets:
         if a not in ready:
-            print(f"[ARGILE] {a.name} : raw.glb ou héros manquant, objet ignoré.")
+            link.event("Blender", "raw.glb ou héros manquant, objet ignoré", a, "warning")
     for a in ready:
         shutil.rmtree(a / "views", ignore_errors=True)  # essais, vues et grilles faits avec une autre orientation
         if not (a / "hero.png").is_file():  # héros déposé déjà détouré : Flow a besoin d'un fond blanc
             with Image.open(a / "hero_cut.png") as image:
                 cut = image.convert("RGBA")
             save_png(Image.alpha_composite(Image.new("RGBA", cut.size, "white"), cut).convert("RGB"), a / "hero.png")
-        print(f"[ARGILE] {a.name} : rendu des 6 faces...", flush=True)
+        link.event("Blender", "Rendu argile des 6 faces", a)
         _render(a, 0)
     for a in ready:
         _confirm_front(a)
@@ -44,11 +44,8 @@ def _render(asset: Path, turn: int) -> None:
 
 def _confirm_front(asset: Path) -> None:
     folder = asset / "views"
-    views = {str(n): view for n, view in enumerate(TURNS, start=1)}
-    sides = [board.Tile(folder / f"clay_{view}.png", n, "") for n, view in views.items()]
-    board.show(folder / "board.png", [[board.Tile(asset / "hero.png", "", "hero.png"), *sides]])
-    while (answer := input(f"{asset.name} — numéro de la vue qui montre l'avant de l'objet (vide = 1) : ").strip() or "1") not in views:
+    while (view := link.ask("front", asset).get("view")) not in TURNS:
         pass
-    if turn := TURNS[views[answer]]:
+    if turn := TURNS[view]:
         _render(asset, turn)
     (folder / "cameras.tmp").replace(folder / "cameras.json")

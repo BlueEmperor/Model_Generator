@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import config
+import link
 from services import flow
 from state import hero_ready, save_png
 
@@ -29,7 +30,7 @@ def run(assets: list[Path]) -> None:
     with flow.open_page() as page:
         for asset in assets:
             missing = _missing(asset)
-            print(f"[HÉROS] {asset.name} : {len(missing)} image(s) demandée(s) à Flow...", flush=True)
+            link.event("Flow", f"{len(missing)} image(s) demandée(s)", asset)
             (asset / "proposals").mkdir(exist_ok=True)
             files = list(missing)
             wanted = json.loads((asset / "request.json").read_text())["image_model"]

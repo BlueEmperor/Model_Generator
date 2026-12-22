@@ -1,9 +1,12 @@
 """Tous les réglages de la pipeline, à un seul endroit."""
 
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).parent
 ASSETS_DIR = ROOT / "assets"  # un dossier par objet : son contenu est l'état de la pipeline
+OUTPUT_DIR = None  # dossier qui reçoit une copie de chaque modèle livré, <objet>.glb
+PORT = 8765  # de l'interface, sur cette machine seulement
 
 # --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---
 AGY = "agy"
@@ -11,6 +14,7 @@ CHROME = "google-chrome"
 CHROME_PORT = 9222
 CHROME_PROFILE = Path.home() / ".chrome-flow-profile"  # connecté au compte Google
 IMAGE_MODELS = ["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite"]  # libellés de Flow, du meilleur au moins bon : si le quota est épuisé, le suivant sert de repli
+IMAGE_MODEL = IMAGE_MODELS[0]  # celui des nouveaux objets
 PROPOSALS = 4  # images par objet, par défaut
 CUTOUT_MODEL = "birefnet-general-lite"  # la version complète dépasse les 8 Go de la carte graphique
 
@@ -18,7 +22,7 @@ CUTOUT_MODEL = "birefnet-general-lite"  # la version complète dépasse les 8 Go
 COLAB_CLI = ["uvx", "--from", "google-colab-cli==0.8.1", "colab"]
 COLAB_NOTEBOOK = ROOT / "colab" / "colab_trellis2.ipynb"
 COLAB_GPUS = ["L4", "A100"]  # par ordre de préférence
-GPU_RETRY_S = 300  # attente entre deux tours de demandes de GPU
+GPU_RETRY_S = 10  # pause entre deux tours de demandes de GPU (L4, A100, pause, L4...)
 GPU_MAX_WAIT_S = 7200
 DRIVE_REMOTE = "gdrive:"  # remote rclone
 DRIVE_ROOT = "ModelGenerator_3D"  # doit être identique à DRIVE_ROOT dans le notebook
@@ -36,13 +40,51 @@ VIEW_MIN_IOU = 0.95  # silhouette repeinte / rendu argile : une bonne vue dépas
 
 # --- Étape 4 : reconstruction (un agent écrit le script Blender) ---
 AGENT = "codex"  # une clé de AGENTS
+AGENT_MODEL = "gpt-6.3-astra"  # une clé de AGENT_MODELS[AGENT]
+AGENT_EFFORT = "high"  # un des niveaux de ce modèle
 # Leurs propres protections sont coupées : c'est services/sandbox.py qui les enferme. La consigne est ajoutée à la fin.
 AGENTS = {
-    "codex": ["codex", "exec", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=high", "--sandbox", "danger-full-access", "--subagents", "--skip-git-repo-check"],
-    "claude": ["claude", "--model", "opus", "--effort", "high", "--dangerously-skip-permissions", "-p"],
-    "agy": ["agy", "--effort", "high", "--dangerously-skip-permissions", "-p"],
+    "codex": ["codex", "exec", "--model", "{model}", "-c", "model_reasoning_effort={effort}", "--sandbox", "danger-full-access", "--subagents", "--skip-git-repo-check"],
+    "claude": ["claude", "--model", "{model}", "--effort", "{effort}", "--dangerously-skip-permissions", "-p"],
+    "agy": ["agy", "--model", "{model}", "--effort", "{effort}", "--dangerously-skip-permissions", "-p"],
+}
+# {agent: {modèle: (nom affiché, niveaux de réflexion)}}, avec les mots exacts de chaque CLI. Tous les modèles ont « high », le niveau de repli.
+# shortcut: listes relevées le 2026-12-22, à refaire quand un modèle sort (`codex debug models`, `agy models`, `claude --help`).
+_CODEX = ["low", "medium", "high", "xhigh", "max"]
+_CLAUDE = ["low", "medium", "high", "xhigh", "max"]
+_GEMINI = ["low", "medium", "high", "xhigh"]
+AGENT_MODELS = {
+    "codex": {
+        "gpt-6.3-astra": ("GPT-6.3 Astra", [*_CODEX, "ultra", "persistent"]),
+        "gpt-6.2-astra": ("GPT-6.2 Astra", [*_CODEX, "ultra"]),
+        "gpt-6.2-sol": ("GPT-6.2 Sol", [*_CODEX, "ultra"]),
+        "gpt-6.1-terra": ("GPT-6.1 Terra", [*_CODEX, "ultra"]),
+        "gpt-6.1-sol": ("GPT-6.1 Sol", [*_CODEX, "ultra"]),
+        "gpt-6-astra": ("GPT-6 Astra", [*_CODEX, "ultra"]),
+        "gpt-6-sol": ("GPT-6 Sol", [*_CODEX, "ultra"]),
+        "gpt-6-luna": ("GPT-6 Luna", _CODEX),
+        "gpt-5.6-luna": ("GPT-5.6 Luna", _CODEX),
+    },
+    "claude": {
+        "claude-opus-5-6": ("Opus 5.6", _CLAUDE),
+        "claude-opus-5-5": ("Opus 5.5", _CLAUDE),
+        "claude-sonnet-5-6": ("Sonnet 5.6", _CLAUDE),
+        "claude-haiku-5-5": ("Haiku 5.5", _CLAUDE),
+        "claude-fable-5-2": ("Fable 5.2", _CLAUDE),
+    },
+    "agy": {
+        "gemini-4-neon": ("Gemini Neon", _GEMINI),
+        "gemini-4-carbon": ("Gemini Carbon", ["low", "medium", "high"]),
+        "gemini-helium": ("Gemini Helium", _GEMINI),
+        "gemini-4-hydrogen": ("Gemini Hydrogen", _GEMINI),
+    },
 }
 CODEX_LOGIN = Path.home() / ".codex" / "auth.json"
 AGY_LOGIN = Path.home() / ".local" / "share" / "model_generator" / "agy"  # connexion dédiée, voir notes/decisions.md
 AGY_LOGIN_FILES = ["antigravity-unified-session", "antigravity-cli/antigravity-oauth-token-unified"]  # sans le reste du dossier : agy y garderait l'historique des objets précédents
 CLAUDE_LOGIN = Path.home() / ".claude" / ".credentials.json"
+
+# --- Réglages faits dans l'interface (settings.py) : ils remplacent les valeurs ci-dessus ---
+SETTINGS_FILE = ROOT / "reglages.json"
+if SETTINGS_FILE.is_file():
+    globals().update(json.loads(SETTINGS_FILE.read_text()))

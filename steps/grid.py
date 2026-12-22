@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+import link
 from state import save_png
 from steps import pick_views
 
@@ -20,7 +21,7 @@ def done(asset: Path) -> bool:
 def run(assets: list[Path]) -> None:
     for asset in assets:
         if not pick_views.done(asset):
-            print(f"[GRILLE] {asset.name} : vues manquantes, objet ignoré.")
+            link.event("Grille", "Vues manquantes, objet ignoré", asset, "warning")
             continue
         folder = asset / "views"
         (folder / "grid").mkdir(exist_ok=True)
@@ -32,7 +33,7 @@ def run(assets: list[Path]) -> None:
             box = object_box(clay)  # même cadrage pour les deux images : elles se superposent
             save_png(ruled(clay, camera, box), folder / "grid" / f"clay_{view}.png")
             save_png(ruled(painted, camera, box), folder / "grid" / f"{view}.png")
-        print(f"[GRILLE] {asset.name} : vues graduées prêtes dans views/grid/.")
+        link.event("Grille", "Vues graduées prêtes", asset)
 
 
 def object_box(clay: Image.Image) -> tuple[int, int, int, int]:

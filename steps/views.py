@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import config
+import link
 from services import flow
 from state import save_png
 from steps import clay
@@ -47,7 +48,7 @@ def run(assets: list[Path]) -> None:
     ready = [a for a in assets if clay.done(a)]
     for a in assets:
         if a not in ready:
-            print(f"[VUES] {a.name} : rendus argile manquants, objet ignoré.")
+            link.event("Flow", "Rendus argile manquants, objet ignoré", a, "warning")
     paint({a: [view for view in CAMERAS if not attempts(a, view)] for a in ready})
 
 
@@ -58,10 +59,10 @@ def paint(todo: dict[Path, list[str]]) -> None:
         return
     with flow.open_page() as page:
         for asset, views in todo.items():
-            print(f"[VUES] {asset.name} : {len(views)} vue(s) demandée(s) à Flow...", flush=True)
+            link.event("Flow", f"{len(views)} vue(s) demandée(s)", asset)
             request_file = asset / "request.json"  # absent si le héros a été déposé à la main
             request = json.loads(request_file.read_text()) if request_file.is_file() else {}
-            wanted = request.get("image_model", config.IMAGE_MODELS[0])
+            wanted = request.get("image_model", config.IMAGE_MODEL)
             subject = request.get("subject", asset.name.replace("_", " "))
             (asset / "views" / "attempts").mkdir(exist_ok=True)
             for n, image in flow.generate(

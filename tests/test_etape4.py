@@ -70,10 +70,12 @@ class Etape4(unittest.TestCase):
             r, g, b, a = image.getpixel((128, 128))
             self.assertTrue(r > 100 and g < 60 and b < 60 and a == 255)  # l'aplat du matériau, lu dans la texture
 
+        with patch.object(config, "CLAY_SIZE", 128):  # réglage changé après l'étape 3 : la taille des rendus argile fait foi
+            self.assertEqual(json.loads((check.check(self.asset) / "measures.json").read_text())["silhouettes"], measures["silhouettes"])
         build.write_text("raise ValueError('boum')")
         with self.assertRaisesRegex(RuntimeError, "boum"):
             check.check(self.asset)
-        self.assertEqual([p.name for p in check.passes(self.asset)], ["001"])  # une passe ratée n'apparaît pas
+        self.assertEqual([p.name for p in check.passes(self.asset)], ["001", "002"])  # une passe ratée n'apparaît pas
 
     def step(self, writes, code=0, expected=""):
         def fake_agent(asset, prompt):
@@ -94,7 +96,12 @@ class Etape4(unittest.TestCase):
     def test_etape(self):
         self.assertFalse(self.step(["report.md"], code=1))  # quota épuisé
         self.assertFalse(self.step([]))  # arrêté sans rapport ; celui de l'essai précédent ne compte pas
-        self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
+        output = self.asset.with_name("sortie")
+        with patch.object(config, "OUTPUT_DIR", str(output)):
+            self.assertTrue(self.step(["report.md", "critique_1.md", "critique_2.md"]))
+            self.assertEqual((output / "cube.glb").read_text(), "modèle")
+        with patch.object(config, "OUTPUT_DIR", str(self.asset / "hero_cut.png")):  # impossible à créer : le modèle est livré quand même
+            self.assertTrue(self.step(["report.md"]))
 
     def test_reprise(self):
         """Repartir de la passe 2 sur 3 : rien de la suite ne reste visible, tout est archivé, la demande arrive à l'agent."""
@@ -155,6 +162,9 @@ class Etape4(unittest.TestCase):
             done
             blender -b --version > rebuild/version.txt
         """
+        for agent, models in config.AGENT_MODELS.items():
+            self.assertTrue({"{model}", "high"} <= {*config.AGENTS[agent], *set.intersection(*(set(efforts) for _, efforts in models.values()))}, agent)
+        self.assertIn(config.AGENT_EFFORT, config.AGENT_MODELS[config.AGENT][config.AGENT_MODEL][1])
         with patch.dict(config.AGENTS, {"test": ["bash", "-c"]}), patch.object(config, "AGENT", "test"):
             self.assertEqual(rebuild.run_agent(self.asset, script), 0)
         self.assertIn("Blender", (self.asset / "rebuild" / "version.txt").read_text())

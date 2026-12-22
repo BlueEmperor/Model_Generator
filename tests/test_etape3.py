@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 import config
+import link
 from services import blender, flow
 from steps import clay, grid, pick_views, views
 
@@ -34,7 +35,6 @@ class Etape3(unittest.TestCase):
             patch.object(blender, "run", self.fake_blender),
             patch.object(flow, "open_page", lambda: nullcontext()),
             patch.object(flow, "generate", self.fake_generate),
-            patch("subprocess.Popen"),
             patch("builtins.print"),
         ):
             target.start()
@@ -62,12 +62,12 @@ class Etape3(unittest.TestCase):
 
     def step(self, step, *answers):
         self.assertFalse(step.done(self.asset))
-        with patch("builtins.input", side_effect=answers) as asked:
+        with patch.object(link, "ask", side_effect=answers) as asked:
             step.run([self.asset])
         self.assertEqual(asked.call_count, len(answers))
 
     def test_parcours(self):
-        self.step(clay, "5", "3")  # l'avant est sur la vue 3 (gauche)
+        self.step(clay, {"view": "top"}, {"view": "left"})  # le dessus ne peut pas être l'avant
         self.assertEqual(self.turns, [0, -90])
         self.assertTrue(clay.done(self.asset))
         with Image.open(self.asset / "hero.png") as hero:  # tiré du héros détouré, sur fond blanc
@@ -75,7 +75,9 @@ class Etape3(unittest.TestCase):
 
         self.step(views)
         self.assertEqual(self.painted, list(reversed(views.CAMERAS)))
-        self.step(pick_views, "", "2.9", "r 7", "r", "r 2 2", "2.1")  # vue oubliée redemandée, saisies refusées, vue 2 repeinte
+        kept = dict.fromkeys(pick_views.VIEWS, 0)
+        # Vue oubliée redemandée même si la page ne le dit pas, essai inexistant refusé, dos repeint, puis premier dos gardé.
+        self.step(pick_views, {"keep": kept, "redo": []}, {"keep": kept | {"back": 9}, "redo": []}, {"keep": kept, "redo": ["back"]}, {"keep": kept, "redo": []})
         self.assertEqual(self.painted[6:], ["top", "back"])
         self.assertEqual(len(views.attempts(self.asset, "back")), 2)
 
@@ -84,7 +86,7 @@ class Etape3(unittest.TestCase):
         with Image.open(self.asset / "views" / "grid" / "front.png") as image:  # recadrée sur l'objet, 16 px de marge
             self.assertEqual(image.size, (232 + 2 * grid.MARGIN,) * 2)
         (self.asset / "views" / "back.png").unlink()  # pour rechoisir
-        self.step(pick_views, "")
+        self.step(pick_views, {"keep": kept, "redo": []})
         self.assertFalse(grid.done(self.asset))  # les grilles sont à refaire
 
         (self.asset / "views" / "attempts" / "back_01.png").unlink()
@@ -92,7 +94,7 @@ class Etape3(unittest.TestCase):
         self.assertEqual([f.name for f in views.attempts(self.asset, "back")], ["back_02.png", "back_03.png"])
 
         (self.asset / "views" / "cameras.json").unlink()  # pour corriger l'avant : tout ce qui en dépend est refait
-        self.step(clay, "2")
+        self.step(clay, {"view": "back"})
         self.assertFalse(views.done(self.asset) or pick_views.done(self.asset))
 
     def test_objet_sans_brut(self):

@@ -9,6 +9,7 @@ from pymatting import estimate_foreground_ml
 from rembg import new_session, remove
 
 import config
+import link
 from state import save_png
 
 
@@ -21,7 +22,7 @@ def run(assets: list[Path]) -> None:
     session = new_session(config.CUTOUT_MODEL, providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
     for asset in assets:
         if not (asset / "hero.png").is_file():
-            print(f"[DÉTOURAGE] {asset.name} : hero.png manquant, objet ignoré.")
+            link.event("Détourage", "hero.png manquant, objet ignoré", asset, "warning")
             continue
         with Image.open(asset / "hero.png") as image:
             hero = image.convert("RGB")
@@ -31,4 +32,4 @@ def run(assets: list[Path]) -> None:
         cut = Image.fromarray((colors * 255).clip(0, 255).astype(np.uint8))
         cut.putalpha(alpha)
         save_png(cut, asset / "hero_cut.png")
-        print(f"[DÉTOURAGE] {asset.name} : hero_cut.png prêt.")
+        link.event("Détourage", "Héros détouré", asset)

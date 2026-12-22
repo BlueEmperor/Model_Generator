@@ -4,19 +4,26 @@
 
 ## Fonctionnement du code
 
-- Lancement : `uv run main.py`. Il demande les objets, puis chaque étape de `STEPS` traite tous les objets d'un coup.
+- Lancement : `uv run main.py` ouvre l'interface (`http://127.0.0.1:8765/`). Ctrl+C dans le terminal arrête tout proprement, GPU compris.
+- `server.py` sert la page et lance `pipeline.py` dans un processus à part, un seul à la fois. Chaque étape de `STEPS` traite tous les objets d'un coup.
+- `link.py` est le seul lien entre les deux : `event()` raconte, `ask()` pose une question et attend la réponse. `snapshot.py` lit les dossiers des objets et donne à la page sa forme de données, la même que `interface/data.js`.
+- Réglages : valeurs par défaut dans `config.py`, remplacées par `reglages.json` (écrit par la page, ignoré par git). `settings.py` fait la conversion et refuse les valeurs impossibles.
+- « Relancer » une étape ou changer de héros : `reset` dans `pipeline.py` met les résultats de l'étape et des suivantes dans `archives/reprise_NN/`, et déplace l'ancien brut du Drive de `outbox/` vers `archives/`.
 - Une étape = un fichier `steps/<nom>.py` avec deux fonctions : `done(asset) -> bool` et `run(assets)`.
 - L'état de la pipeline = les fichiers présents dans `assets/<slug>/` (ignoré par git).
-- Dans un dossier d'objet : `request.json` (réponses du lancement), `refs/`, `ideas.json`, `proposals/NN.png` (image de l'idée n° NN), `board.png`, `hero.png`, `hero_cut.png`, `trellis/`, `views/`, `rebuild/`. Un héros déposé à la main (`hero.png` ou `hero_cut.png`, sans `request.json`) saute les idées, les images et le choix. Pour rechoisir un héros : supprimer `hero.png` et relancer (voir aussi les points ouverts).
-- Dans `views/` : `clay_<vue>.png` et `cameras.json` (rotation appliquée au brut, cadrage de chaque vue), `attempts/<vue>_NN.png` (essais de Flow), `<vue>.png` (vue gardée), `grid/` (rendus et vues gradués). Vues : front, back, left, right, top, bottom ; left est le côté gauche de l'objet lui-même. Pour rechoisir une vue : supprimer `views/<vue>.png`. Pour corriger l'avant : supprimer `views/` et `rebuild/` (tout est refait, images Flow comprises).
+- Dans un dossier d'objet : `request.json` (réponses du lancement), `refs/`, `ideas.json`, `proposals/NN.png` (image de l'idée n° NN), `hero.png`, `hero_cut.png`, `trellis/`, `views/`, `rebuild/`. Un héros déposé à la main (`hero.png` ou `hero_cut.png`, sans `request.json`) saute les idées, les images et le choix. Pour rechoisir un héros : « Choisir le héros » dans la page.
+- Dans `views/` : `clay_<vue>.png` et `cameras.json` (rotation appliquée au brut, cadrage de chaque vue), `attempts/<vue>_NN.png` (essais de Flow), `<vue>.png` (vue gardée), `grid/` (rendus et vues gradués). Vues : front, back, left, right, top, bottom ; left est le côté gauche de l'objet lui-même. Pour rechoisir une vue : supprimer `views/<vue>.png`. Pour corriger l'avant : « Relancer ici » sur les vues de détail (tout est refait, images Flow comprises).
 - Dans `rebuild/` : `build.py` (le script Blender écrit par l'agent), `notes.md`, `critique_1.md`, `critique_2.md`, `report.md` (écrit en dernier par l'agent : travail fini), `passes/NNN/` (un contrôle : modèle, rendus, planches, `measures.json`, copie de `build.py`), `model.glb` (le résultat). Un travail interrompu est repris au lancement suivant. Pour l'améliorer : supprimer `model.glb` et relancer ; pour repartir de zéro : supprimer `rebuild/`.
-- Repartir d'une passe, avec un message facultatif pour l'agent : `uv run python -m steps.rebuild <slug> <passe> "message"` (`restart` dans `steps/rebuild.py`), quand aucun agent ne travaille sur l'objet. L'ancien `rebuild/` part en entier dans `archives/rebuild_NN/`, jamais effacé automatiquement (environ 300 Mo pour 8 passes). La consigne de reprise attend dans `rebuild/reprise.md` jusqu'à la livraison.
-- L'agent de l'étape 4 suit `consignes/reconstruction.md` et se contrôle avec `check.py`. Il se choisit dans `config.py` (`AGENT`).
-- Interface : `maquette/` (voir son README), complète mais simulée : pas encore branchée à la pipeline.
-- Tests hors ligne des étapes 1, 3 et 4 et de l'interface (la 4 lance le vrai Blender, l'interface le vrai Chrome) : `uv run python -m unittest discover tests`.
+- Repartir d'une passe, avec un message facultatif pour l'agent : `uv run python -m steps.rebuild <slug> <passe> "message"` (`restart` dans `steps/rebuild.py`), ou le bouton de l'Atelier (qui arrête d'abord le travail en cours). L'ancien `rebuild/` part en entier dans `archives/rebuild_NN/`, jamais effacé automatiquement (environ 300 Mo pour 8 passes). La consigne de reprise attend dans `rebuild/reprise.md` jusqu'à la livraison.
+- L'agent de l'étape 4 suit `consignes/reconstruction.md` et se contrôle avec `check.py`. Fournisseur, modèle et niveau de réflexion se choisissent dans le groupe Reconstruction de la page. Les listes sont dans `AGENT_MODELS` (`config.py`), à tenir à jour à la main ; `settings.py` refuse un niveau que le modèle n'a pas. `services/limits.py` lit les limites des abonnements par les CLI, sans rien consommer ; celles de Claude viennent d'un texte (`/usage`), qui peut changer de forme.
+- GPU Colab : L4 et A100 sont demandés à tour de rôle, une seule fois chacun, avec 10 s de pause entre deux tours (`GPU_RETRY_S`). Si Google ne répond pas du tout, la pipeline s'arrête : une VM est peut-être louée sans que le CLI le sache.
+- Interface : `interface/` (voir son README). `demo.html` est la même page avec des données simulées, sans serveur.
+- Tests hors ligne : `uv run python -m unittest discover tests` (la 4 lance le vrai Blender, l'interface et le serveur le vrai Chrome). Plus rapide en parallèle, un processus par fichier `tests/test_*.py`.
 - Les outils externes sont dans `services/`, tous les réglages dans `config.py`.
 
 ## Fait
+
+- [x] Interface (2026-12-22) — [Réglages par étape, préparation de plusieurs objets et relance](../interface/README.md), vérifiés dans la démo et avec le serveur de test.
 
 - [x] Squelette : `main.py`, `config.py`.
 - [x] Étape 2 : `steps/trellis.py` + `services/colab.py`. Validée de bout en bout le 2026-12-21 (L4, 16 min, environ 0,8 CU).
@@ -30,11 +37,10 @@
 ## Points ouverts
 
 - Reprise d'une passe : testée sans vrai agent. Les passes faites avant le 2026-12-22 n'ont pas de copie de `notes.md` ni des critiques : en repartir (sauf de la dernière) fait recommencer les notes.
-- **Prochaine étape : brancher l'interface à la pipeline**, voir `notes/branchement_interface.md` (questions à poser d'abord, plan, pièges).
-- `check.py` rend à `config.CLAY_SIZE` et compare aux rendus argile existants : changer ce réglage entre les étapes 3 et 4 fausse les scores sans erreur (0,918 devient 0,226).
-- Si le héros change après l'étape 2, ou si un objet est recréé sous le même nom, `steps/trellis.py` reprend l'ancien `raw.glb` (dossier local `trellis/`, puis `outbox/<slug>` sur Drive, que le notebook saute aussi). Les étapes 3 et 4 gardent de même les anciennes vues et l'ancienne reconstruction. En attendant mieux, supprimer à la main `trellis/`, `outbox/<slug>`, `views/`, `rebuild/`, et `hero.png` si seul `hero_cut.png` avait été déposé ; piste : comparer le hash du héros dans `job.json`.
+- Interface branchée le 2026-12-22, essayée avec une fausse pipeline et un faux CLI Colab seulement (`tests/test_serveur.py`, `tests/test_colab.py` : la VM est rendue même si on arrête pendant qu'elle est louée ou rendue). **Prochaine étape : un parcours réel complet depuis la page**, en surveillant surtout l'accord Drive et l'arrêt pendant le calcul sur Colab.
+- Déposer à la main un autre `hero_cut.png` sur un objet déjà avancé ne refait pas la suite : passer par « Relancer ici » sur le brut 3D.
 - Étape 4 : le renouvellement des connexions de Codex et d'agy depuis le bac à sable n'a pas été vu. Si un agent se dit déconnecté, se reconnecter (`codex login`, ou la commande d'agy dans `notes/decisions.md`).
 - Les jobs `un_vaisseau_spatial_v01` et `v02`, sur le Drive mais absents de la V2, ont été traités par le notebook le 2026-12-21. Demander à l'utilisateur s'ils sont à lui.
 - `services/colab.py` détecte la fin de session par la présence du nom de session dans la sortie de `colab sessions`. Format vérifié le 2026-12-21 avec une session active : `[model-generator] gpu-l4-… | Hardware: L4 | …`.
-- `colab drivemount` demande une validation dans le navigateur à chaque session, puis Entrée : `main.py` doit être lancé dans un vrai terminal.
+- `colab drivemount` demande une validation dans le navigateur à chaque session. Le CLI n'a pas de terminal et lit donc Entrée sur son `stdin`, que `services/colab.py` remplit au clic dans la page. Trois essais, sans rendre le GPU entre deux.
 - Après « Connection was lost », le CLI Colab reste bloqué. La préparation a un timeout de 5 min (jamais déclenché en réel) ; l'exécution du notebook n'en a pas.

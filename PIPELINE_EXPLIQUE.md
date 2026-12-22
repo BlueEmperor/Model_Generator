@@ -4,12 +4,9 @@ On part d'une idée en mots et on arrive à un modèle 3D propre.
 
 ## 0. Le lancement
 
-Tu lances un seul programme dans le terminal, qui te pose quelques questions :
+Tu lances un seul programme, `uv run main.py`. Il ouvre une page dans ton navigateur, d'où tout se pilote. Ouvre **Nouvelle génération**, ajoute les objets et leurs références, puis clique sur **Continuer**. Sur Pipeline, vérifie le lot et les [réglages de chaque étape](interface/README.md) avant de cliquer sur **Lancer**.
 
-- quels objets créer ;
-- s'il faut joindre des images de référence ;
-- combien de propositions tu veux par objet ;
-- quel modèle d'image utiliser.
+Chaque fois que la pipeline a besoin de toi, la page passe en jaune et te pose la question.
 
 Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite sur un objet, par exemple après une panne, il la saute.
 

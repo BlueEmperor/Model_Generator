@@ -5,7 +5,8 @@ import subprocess
 from pathlib import Path
 
 import config
-from state import hero_ready
+import link
+from state import hero_ready, save_json
 
 TIMEOUT_S = 300
 FIELDS = ("title", "brief", "palette")
@@ -29,9 +30,10 @@ def run(assets: list[Path]) -> None:
     for asset in assets:
         subject = json.loads((asset / "request.json").read_text())["subject"]
         ideas = _load(asset)
-        print(f"[IDÉES] {asset.name} : {_missing(asset)} idée(s) demandée(s) à Antigravity...", flush=True)
-        ideas += _ask(subject, _missing(asset), [idea["title"] for idea in ideas])
-        (asset / "ideas.json").write_text(json.dumps(ideas, indent=2, ensure_ascii=False))
+        link.event("Gemini", f"{_missing(asset)} idée(s) demandée(s)", asset)
+        new = _ask(subject, _missing(asset), [idea["title"] for idea in ideas])
+        link.event("Gemini", "Idées : " + ", ".join(idea["title"] for idea in new), asset)
+        save_json(ideas + new, asset / "ideas.json")
 
 
 def _load(asset: Path) -> list[dict]:
@@ -71,6 +73,4 @@ def _ask(subject: str, count: int, already_proposed: list[str]) -> list[dict]:
     ideas = (answer.get("structured_output") or {}).get("ideas") or []
     if answer.get("status") != "SUCCESS" or len(ideas) < count:
         raise RuntimeError(f"agy a rendu {len(ideas)} idée(s) sur {count} : {answer.get('error') or answer.get('status')}")
-    for idea in ideas[:count]:
-        print(f"[IDÉES]   {idea['title']} : {idea['brief']}")
     return ideas[:count]

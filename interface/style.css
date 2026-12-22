@@ -113,7 +113,6 @@ p {
 }
 button,
 a,
-select,
 textarea,
 input {
   font: inherit;
@@ -151,7 +150,6 @@ button[aria-pressed='true'] {
 }
 button:focus-visible,
 a:focus-visible,
-select:focus-visible,
 textarea:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
@@ -170,8 +168,7 @@ img {
   min-height: 0;
 }
 input,
-textarea,
-select {
+textarea {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -180,9 +177,6 @@ select {
   min-width: 0;
   width: 100%;
   font-size: 13px;
-}
-select {
-  cursor: pointer;
 }
 textarea {
   height: auto;
@@ -352,16 +346,6 @@ footer .warning svg {
 footer .error {
   color: var(--error);
 }
-footer label {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-footer select {
-  width: auto;
-  height: 27px;
-  font-size: 12px;
-}
 footer .online i,
 .pill i {
   width: 7px;
@@ -412,9 +396,10 @@ footer .online i,
 }
 
 /* Pipeline */
+:root { --sidebar: clamp(335px, 27vw, 440px); --console-height: min(42vh, 370px) }
 #app > .pipeline {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(304px, 24vw, 390px);
+  grid-template-columns: minmax(0, 1fr) var(--sidebar);
   min-height: 0;
 }
 main,
@@ -790,68 +775,6 @@ aside,
   background: var(--bar);
   border-left: 1px solid var(--line);
 }
-.inspector section {
-  padding: clamp(16px, 2.6vh, 36px) clamp(18px, 1.8vw, 32px);
-}
-.inspector section + section {
-  border-top: 1px solid var(--line);
-}
-.inspector section > .row {
-  margin-bottom: 14px;
-}
-.inspector .row button {
-  margin-right: -8px;
-}
-.inspector h4 {
-  margin: 24px 0 12px;
-}
-#stepSelect {
-  background-color: var(--soft);
-  font-weight: 550;
-  margin-bottom: 9px;
-}
-.inline label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--muted);
-  font-size: 13px;
-  gap: 8px;
-  padding: 7px 0;
-}
-.inline :is(select, input) {
-  width: 53%;
-  color: var(--text);
-  font-size: 12px;
-  height: 34px;
-  background: var(--bar);
-}
-.inspector [data-a='dirs'] {
-  display: flex;
-  width: 100%;
-  height: auto;
-  justify-content: start;
-  padding: 9px 0;
-  gap: 13px;
-  text-align: left;
-  font-size: 13px;
-  color: var(--text);
-}
-.inspector [data-a='dirs'] svg {
-  color: var(--dim);
-}
-.inspector [data-a='dirs'] span {
-  min-width: 0;
-  flex: 1;
-}
-.inspector [data-a='dirs'] b {
-  display: block;
-  color: var(--muted);
-  font: 11px Mono;
-  margin-top: 3px;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
 .event {
   padding: 0 0 21px 20px;
   align-items: baseline;
@@ -1180,7 +1103,7 @@ aside,
   z-index: 2;
   pointer-events: none;
 }
-.comphead select,
+.comphead .picker,
 .comphead b,
 .modes,
 .big {
@@ -1373,7 +1296,7 @@ aside,
   position: fixed;
   inset: auto 0 39px;
   z-index: 5;
-  height: min(42vh, 370px);
+  height: var(--console-height);
   overflow: auto;
   background: var(--bar);
   border-top: 1px solid var(--line);
@@ -1469,38 +1392,13 @@ dialog::backdrop {
 form p + p {
   margin-top: 10px;
 }
-.summary {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 9px 22px;
-  margin: 0 0 18px;
-  font-size: 13px;
-}
-.summary dt {
-  color: var(--muted);
-}
-.summary dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.formgroup {
-  margin: 18px 0;
-}
-.formgroup h4 {
-  margin: 0 0 14px;
-}
 form label {
   display: block;
   color: var(--muted);
   font-size: 13px;
   min-width: 0;
 }
-form label :is(input, select, textarea) {
+form label :is(input, textarea) {
   display: block;
   color: var(--text);
   margin-top: 7px;
@@ -1508,18 +1406,18 @@ form label :is(input, select, textarea) {
 form > label {
   margin-top: 15px;
 }
-.dir {
-  grid-column: 1/-1;
+#assetSelect {
+  width: auto;
+  max-width: clamp(110px, 15vw, 230px);
 }
-#refstrip {
-  display: flex;
-  overflow: auto;
-  gap: 6px;
+.plain {
+  white-space: pre-wrap;
 }
-#refstrip img {
-  width: 63px;
-  height: 63px;
-  margin-top: 10px;
+.missing {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
 }
 .model,
 .preview {
@@ -1691,7 +1589,7 @@ figcaption .low {
 #canvas {
   min-width: 0;
 }
-.head:not(.live .head) {
+.stage:not(.live, .todo) .head {
   cursor: pointer;
 }
 .strip:hover {
@@ -1700,7 +1598,7 @@ figcaption .low {
 .dbody .note {
   font-size: 12px;
 }
-#refs {
+.upload input {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1768,15 +1666,6 @@ figcaption .low {
   }
   .metrics {
     padding: 9px 22px;
-  }
-  .inspector section {
-    padding-block: 14px;
-  }
-  .inspector section > .row {
-    margin-bottom: 8px;
-  }
-  .inspector h4 {
-    margin-top: 11px;
   }
   .event {
     padding-bottom: 14px;
@@ -1850,9 +1739,7 @@ figcaption .low {
   footer {
     gap: 12px;
   }
-  #app > .pipeline {
-    grid-template-columns: minmax(0, 1fr) 265px;
-  }
+  :root { --sidebar: 324px }
   .actbody {
     grid-template-columns: minmax(0, 1fr) 202px;
     gap: 10px;
@@ -1997,9 +1884,6 @@ figcaption .low {
   .inspector {
     display: block;
   }
-  .inspector section {
-    padding: 15px 22px;
-  }
   .heading .controls,
   .heading {
     gap: 5px;
@@ -2042,9 +1926,6 @@ figcaption .low {
   }
   .dbody {
     padding: 15px;
-  }
-  .fields {
-    grid-template-columns: 1fr;
   }
   .graphbottom {
     flex-wrap: wrap;
@@ -2142,4 +2023,300 @@ figcaption .low {
   .feed .event:nth-last-child(2):after {
     display: none;
   }
+}
+
+/* Choix et commandes partagés */
+.picker {
+  justify-content: flex-start;
+  background: var(--soft);
+  border-color: var(--line);
+  padding: 0 10px;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+.picker span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  text-align: left;
+}
+.picker svg:last-child {
+  color: var(--muted);
+  transition: transform .16s;
+}
+.picker[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.picker:hover, .picker[aria-expanded=true], .setting input:hover, .stepper:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+#options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  max-width: min(340px, 100vw - 24px);
+  max-height: min(360px, 45dvh);
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, var(--dim));
+  color: var(--text);
+  box-shadow: 0 14px 36px #0004, 0 3px 8px #0002;
+  border-radius: 12px;
+  scrollbar-width: thin;
+}
+#options button {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  height: auto;
+  padding: 10px;
+  color: inherit;
+  white-space: normal;
+  text-align: left;
+}
+#options button span { flex: 1; overflow-wrap: anywhere }
+#options button[aria-selected=true] { color: var(--accent); background: var(--tint) }
+#options button:focus-visible { outline-offset: -2px }
+#options small {
+  display: block;
+  font: 11px Inter;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.state { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex: none }
+.state.running { background: var(--accent) }
+.state.done { background: var(--ok) }
+.state.waiting { background: var(--warn) }
+.state.error { background: var(--error) }
+#moment { height: 28px; font-size: 12px }
+#assetSelect { margin-left: 6px; background: var(--panel) }
+.previewLink { padding: 0; height: auto; border: 0 }
+.rerun:hover { background: var(--tint); color: var(--accent) }
+.s0 { --tone: #75c4ff }
+.s1 { --tone: #58d7bb }
+.s2 { --tone: #f2b570 }
+.s3 { --tone: var(--accent) }
+.stage:not(.todo) .tile {
+  color: var(--tone);
+  border-color: color-mix(in srgb, var(--tone) 23%, var(--panel));
+  background: color-mix(in srgb, var(--tone) 11%, var(--panel));
+}
+.stage:not(.todo):has(.head:hover) { border-color: var(--dim) }
+.crumb, .heading h1, .head p { overflow-wrap: anywhere }
+.head p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.heading .grow, .head .grow { min-width: 0 }
+.head .tile { flex: none }
+
+/* L'inspecteur met les quatre étapes côte à côte avec leurs résultats. */
+.inspector {
+  --side: clamp(15px, 1.65vw, 26px);
+  --item: clamp(30px, 3.7vh, 37px);
+  --gap: clamp(10px, 1.65vh, 19px);
+  min-width: 0;
+}
+.inspector section { padding: var(--gap) var(--side); min-width: 0 }
+.inspector section + section, .feed { border-top: 1px solid var(--line) }
+.inspector h3 {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  letter-spacing: -.015em;
+  gap: 9px;
+  margin: 0 0 10px;
+}
+.category h3 svg { color: var(--tone) }
+.category h3 small { margin-left: auto; font-size: 11px; color: var(--dim) }
+.category:focus-within { box-shadow: inset 3px 0 var(--tone); background: color-mix(in srgb, var(--tone) 3%, transparent) }
+.preferences h2 { font-size: 19px }
+.preferences p { font-size: 12px; margin-top: 4px }
+.preferences .setting > span { display: none }
+.preferences .setting { display: flex }
+.preferences #style { background: var(--tint); color: var(--accent); border: 1px solid #b996ff35; font-weight: 600 }
+.preferences #style svg { color: inherit }
+.setting {
+  display: grid;
+  grid-template-columns: 39% minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+:is(.setting, .agent) + .setting { margin-top: clamp(5px, .75vh, 9px) }
+.setting :is(input, .picker), .segments, .stepper {
+  height: var(--item);
+  font-size: 12px;
+  border-radius: 8px;
+  color: var(--text);
+  min-width: 0;
+}
+.setting input { background: var(--panel); padding: 0 9px }
+.setting input:user-invalid { border-color: var(--error) }
+.setting .picker { padding-inline: 9px; gap: 6px }
+.setting .picker svg:first-child { color: var(--muted) }
+.segments, .stepper {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 2px;
+}
+.segments button, .stepper button {
+  flex: 1;
+  height: auto;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 0 5px;
+  gap: 6px;
+}
+.segments button[aria-pressed=true] {
+  background: var(--tint);
+  color: var(--text);
+  border-color: #b797ff55;
+}
+.segments:not(.agent) button[aria-pressed=true] { color: var(--accent) }
+.agent { height: calc(var(--item) + 10px) }
+.agent button { flex: auto; font-size: clamp(11px, .86vw, 13px) }
+/* Limites de l'abonnement */
+.quotas { margin-top: 12px; font-size: 12px; color: var(--muted) }
+.quotas div { display: grid; grid-template-columns: 39% minmax(0, 1fr) 40px; align-items: center; column-gap: 6px; margin-top: 8px }
+.quotas b { text-align: right; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums }
+.quotas small { grid-column: 2 / -1; font-size: 11px; color: var(--dim) }
+.quotas progress { appearance: none; width: 100%; height: 5px; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); --fill: var(--accent) }
+.quotas progress::-webkit-progress-bar { background: var(--line) }
+.quotas progress::-webkit-progress-value { background: var(--fill) }
+.quotas progress::-moz-progress-bar { background: var(--fill) }
+.quotas .low progress { --fill: var(--error) }
+.quotas .low b { color: var(--error) }
+.stepper input {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  height: 100%;
+  appearance: textfield;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.stepper input::-webkit-inner-spin-button { appearance: none }
+.stepper button { width: 30px; flex: none }
+.stepper button svg { width: 14px }
+.inspector .destination { padding-bottom: 6px }
+.services { display: flex; padding: 0 var(--side) 8px; align-items: center; justify-content: space-between }
+.services button { padding: 0; font-size: 12px }
+.services small { color: var(--ok); font: 11px Inter }
+.inspector .advanced { padding-top: 2px }
+.feed .row { margin-bottom: 12px }
+.feed .row button { margin-right: -6px }
+:root.pipeline:has(.inspector) .jump { display: none }
+
+/* Préparation du lot */
+.welcome { display: grid; place-items: center; text-align: center; padding: 24px }
+.welcome svg { color: var(--accent) }
+.welcome h1 { margin: 16px 0 6px }
+.welcome .primary { margin-top: 20px }
+.welcome .primary svg { color: inherit }
+.creation { width: min(92vw, 620px) }
+.creation .dbody { padding-bottom: 0 }
+.creation .dfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+}
+.object {
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 13px 0;
+  padding: 12px;
+}
+.object:focus-within, .object.drag { border-color: var(--accent) }
+.object.drag { background: var(--tint) }
+.object small, .batch small {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 5px;
+}
+.object .remove { flex: none }
+.remove:not(:disabled):hover { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent) }
+.remove:disabled { opacity: .3 }
+.references, .refstrip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.references { padding: 10px 0 0 34px }
+.refstrip:empty { display: none }
+.refstrip button { padding: 0; width: 43px; height: 43px; position: relative; border-color: var(--line) }
+.refstrip img { object-fit: cover; border-radius: 7px }
+.refstrip svg { position: absolute; top: -4px; right: -4px; background: var(--soft); border-radius: 50%; color: var(--text) }
+.references .upload { padding: 8px 11px; font-size: 12px; border-color: var(--line) }
+.references .upload:hover, .references .upload:focus-within { border-color: var(--accent) }
+.addObject { color: var(--accent); width: 100%; background: var(--tint) }
+.preparation { max-width: 850px }
+.batch { margin: 22px 0; border-radius: 14px; background: var(--panel); border: 1px solid var(--line) }
+.batch > div { padding: 16px; gap: 15px; overflow-wrap: anywhere }
+.batch > div + div { border-top: 1px solid var(--line) }
+.batch p { margin-top: 5px }
+.batch .warning { color: var(--warn) }
+@media (max-height: 800px) {
+  .inspector { --gap: 9px; --item: 29px }
+  .inspector h3 { margin-bottom: 7px }
+}
+@media (max-width: 1200px) {
+  .inspector { --side: 14px }
+  .head .strip span:nth-child(n + 5) { display: none }
+  header .brand small { display: none }
+}
+@media (max-width: 1000px) {
+  .brand span { display: none }
+  .head { gap: 6px }
+}
+@media (max-width: 850px) {
+  :root.pipeline:has(.inspector) .jump { display: inline-flex }
+  .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start }
+  .preferences, .services, .advanced, .feed, .destination { grid-column: 1 / -1 }
+  .inspector .category { height: 100% }
+  .previewLink { display: none }
+}
+@media (max-width: 650px) {
+  .tools .primary span { display: none }
+  #assetSelect { max-width: 40vw; margin: 0 }
+  .head h3 { font-size: 13px }
+  .head time { display: none }
+  .preparation > .row { flex-wrap: wrap }
+  .object { padding: 8px }
+  .references { padding-left: 0 }
+  .creation .dfoot { margin-top: 12px }
+  .services { flex-wrap: wrap }
+}
+
+@media (min-width: 851px) {
+  #app:has(.console) .pipeline main { margin-bottom: var(--console-height) }
+  .pipeline .console { right: var(--sidebar) }
+}
+@media (max-width: 850px) {
+  #app:has(.console) > .pipeline { margin-bottom: var(--console-height) }
+}
+.latest { min-width: 0; max-width: 26vw; color: var(--muted) }
+.latest svg { color: var(--accent) }
+.latest span { display: block; overflow: hidden; text-overflow: ellipsis }
+.affected { margin-top: 16px; background: var(--soft); border-radius: 9px; padding: 14px; font-size: 13px }
+.batchRefs { display: flex; gap: 6px }
+.batchRefs img { width: 52px; height: 52px; border-radius: 7px; background: var(--soft) }
+.batch .grow { min-width: 0 }
+@media (max-width: 1100px) {
+  .latest { display: none }
+}
+@media (max-width: 650px) {
+  .batchRefs img { width: 36px; height: 36px }
+  .batchRefs img:nth-child(n + 2) { display: none }
+}
+@media (max-width: 360px) {
+  header, footer { padding-inline: 8px }
+  nav a { padding-inline: 4px; gap: 4px }
+  footer { gap: 5px }
+  .agent button { padding: 0 3px; gap: 3px }
 }

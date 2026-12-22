@@ -2,9 +2,11 @@
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import config
+import link
 from services import colab
 
 DRIVE = f"{config.DRIVE_REMOTE}{config.DRIVE_ROOT}"
@@ -23,9 +25,9 @@ def run(assets: list[Path]) -> None:
     ready = [a for a in assets if (a / "hero_cut.png").is_file()]
     for a in assets:
         if a not in ready:
-            print(f"[TRELLIS] {a.name} : hero_cut.png manquant, objet ignoré.")
+            link.event("Colab", "hero_cut.png manquant, objet ignoré", a, "warning")
     if not config.HF_TOKEN_FILE.is_file():
-        raise SystemExit(f"[TRELLIS] Token Hugging Face absent ({config.HF_TOKEN_FILE}) : lance `hf auth login`.")
+        raise RuntimeError(f"Token Hugging Face absent ({config.HF_TOKEN_FILE}) : lance `hf auth login`.")
 
     for a in ready:
         _pull(a)  # résultats déjà sur Drive si la pipeline s'est arrêtée après Colab
@@ -41,10 +43,13 @@ def run(assets: list[Path]) -> None:
         drive_check=f"/content/drive/MyDrive/{config.DRIVE_ROOT}/inbox",
         variables={"ONLY_ASSETS": [a.name for a in todo]},  # sinon le notebook traite aussi les vieux jobs d'inbox/
     )
+    link.task(4)
     for a in todo:
         _pull(a)
-        if not done(a):
-            print(f"[TRELLIS] {a.name} : pas de raw.glb, voir {a / 'trellis'}/*/result.json")
+        if done(a):
+            link.event("Colab", "Brut téléchargé", a)
+        else:
+            link.event("Colab", "Pas de raw.glb, voir trellis/*/result.json", a, "error")
 
 
 def _push(asset: Path) -> None:
@@ -57,3 +62,16 @@ def _push(asset: Path) -> None:
 def _pull(asset: Path) -> None:
     # Échoue sans conséquence si le dossier n'existe pas encore sur Drive.
     subprocess.run(["rclone", "copy", f"{DRIVE}/outbox/{asset.name}", str(asset / "trellis")], capture_output=True)
+
+
+def archive_remote(asset: Path) -> None:
+    """Écarte le résultat gardé sur Drive : `_pull` le reprendrait, et le notebook ne referait pas l'objet."""
+    source = f"{DRIVE}/outbox/{asset.name}"
+    result = subprocess.run(["rclone", "lsf", source], capture_output=True, text=True)
+    if result.returncode == 3:  # ce dossier n'existe pas
+        return
+    if result.returncode == 0:
+        archive = f"{DRIVE}/archives/{asset.name}_{time.strftime('%Y%m%d_%H%M%S')}"
+        result = subprocess.run(["rclone", "moveto", source, archive], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"Drive inaccessible, rien n'a été changé : {result.stderr.strip()[-300:]}")

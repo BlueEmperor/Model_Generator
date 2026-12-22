@@ -36,7 +36,9 @@ def check(asset: Path) -> Path:
     for name in MEMORY:  # l'état du travail à cette passe, pour pouvoir en repartir (steps/rebuild.py)
         if (build.parent / name).is_file():
             shutil.copyfile(build.parent / name, partial / name)
-    blender.run(SCRIPT, build, trellis.raw_glb(asset), views / "cameras.json", asset / "hero.png", partial, config.CLAY_SIZE)
+    with Image.open(views / "clay_front.png") as image:
+        size = image.width  # celle des rendus argile à comparer, même si le réglage a changé depuis
+    blender.run(SCRIPT, build, trellis.raw_glb(asset), views / "cameras.json", asset / "hero.png", partial, size)
 
     measures = json.loads((partial / "measures.json").read_text())
     silhouettes = measures["silhouettes"] = {}

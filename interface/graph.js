@@ -48,14 +48,14 @@ function graph() {
     const active = own && node.step === liveStep()
     const thumbs = own ? images(node.step) : []
     const action = active && ['waiting', 'error'].includes(status) ? 'answer' : node.action
-    const usable = action === 'answer' || thumbs.length || (!own && status === 'done') ? '' : 'disabled'
-    const badge = node.step === REBUILD ? 'Passe ' + pad(run.pass, 3) : status === 'done' ? step.badge : step.summary
+    const enabled = action === 'answer' || (own ? usable(node.step) : status === 'done') ? '' : 'disabled'
+    const badge = status === 'done' && step.badge ? step.badge : step.summary
     const text = active && status !== 'running' ? STATUS[status].label : (footers[node.label] ?? node.tool)
-    const preview = `<button type="button" class="npreview" data-a="${action}" aria-label="Aperçu, ${node.label}" ${usable}><div class="g${node.step}">${thumbs.map((id) => pic(id)).join('')}</div>${thumbs.length ? `<em>${safe(badge)}</em>` : ''}</button>`
+    const preview = `<button type="button" class="npreview" data-a="${action}" aria-label="Aperçu, ${node.label}" ${enabled}><div class="g${node.step}">${thumbs.map((id) => pic(id)).join('')}</div>${thumbs.length ? `<em>${safe(badge ?? '')}</em>` : ''}</button>`
     return `<article data-node="${i}" class="node n${i} ${status} ${active ? 'active' : ''}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">
  <div class="nh row">${ic(node.icon, 20)}<h3>${node.label}</h3>${btn('inspect-' + node.step, 'SlidersHorizontal', '', '', 'Paramètres')}</div>
  ${own ? preview : ''}
- <button type="button" class="nf" data-a="${action}" ${usable}>${statusIcon(status)}${text} ${ic('ChevronRight', 15)}</button>
+ <button type="button" class="nf" data-a="${action}" ${enabled}>${statusIcon(status)}${text} ${ic('ChevronRight', 15)}</button>
  <small>${node.number}</small></article>`
   }
   return `<div class="graph">
