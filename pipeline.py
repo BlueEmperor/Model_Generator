@@ -11,7 +11,7 @@ from pathlib import Path
 
 import config
 import link
-from state import archive_slot, card, hero_ready, save_json, setting
+from state import archive_slot, card, hero_ready, save_json
 from steps import clay, cutout, grid, heroes, ideas, pick, pick_views, rebuild, trellis, views
 
 # Dans l'ordre, par étape de la page. Celles qui sont déjà faites sont sautées.
@@ -22,7 +22,7 @@ TOOLS = {
     clay: "Blender", views: "Flow", pick_views: "Flow", grid: "Blender", rebuild: "Agent",
 }
 # Ce que produit chacune des quatre étapes de la page.
-PRODUCTS = [["ideas.json", "proposals", "hero.png", "hero_cut.png", "request.json"], ["drive.json", "trellis"], ["views"], ["rebuild.tmp", "rebuild"]]
+PRODUCTS = [["ideas.json", "proposals", "images.json", "hero.png", "hero_cut.png", "request.json"], ["drive.json", "trellis"], ["views"], ["rebuild.tmp", "rebuild"]]
 
 
 def prepare(asset: Path) -> None:
@@ -32,10 +32,7 @@ def prepare(asset: Path) -> None:
     wanted = card(asset)
     if not wanted.get("description"):
         raise ValueError("Décris l'objet avant de démarrer.")
-    save_json({
-        "subject": wanted["description"], "references": [reference["file"] for reference in wanted["references"]],
-        "proposals": setting(asset, "PROPOSALS"), "series": 1, "image_model": setting(asset, "IMAGE_MODEL"),
-    }, asset / "request.json")
+    pick.new_series(asset, wanted["description"], wanted["references"])
 
 
 def check_reset(asset: Path, first: int) -> None:
@@ -80,6 +77,8 @@ def run(asset: Path) -> None:
                     return link.relay() if tool(asset) != mine else None  # sinon l'étape d'avant n'a pas abouti, et elle a dit pourquoi
                 link.step(step.__name__.removeprefix("steps."))
                 step.run([asset])
+                if step is heroes and hero_ready(asset):  # une série demandée en plus : la suite n'a pas été demandée
+                    return link.pause()
         before, number = number, current(asset)
         if number == before:  # l'étape a dit pourquoi, et rien après elle n'est possible
             return

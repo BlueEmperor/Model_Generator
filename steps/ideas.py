@@ -6,7 +6,7 @@ from pathlib import Path
 
 import config
 import link
-from state import hero_ready, save_json
+from state import hero_ready, pending, save_json
 
 TIMEOUT_S = 300
 FIELDS = ("title", "brief", "palette")
@@ -23,15 +23,17 @@ SCHEMA = {
 
 
 def done(asset: Path) -> bool:
-    return hero_ready(asset) or ((asset / "request.json").is_file() and _missing(asset) <= 0)  # pas de demande : un brouillon
+    asked = pending(asset)
+    return _missing(asset, asked) <= 0 if asked else hero_ready(asset)  # ni demande ni héros : un brouillon
 
 
 def run(assets: list[Path]) -> None:
     for asset in assets:
-        subject = json.loads((asset / "request.json").read_text())["subject"]
-        ideas = _load(asset)
-        link.event("Gemini", f"{_missing(asset)} idée(s) demandée(s)", asset)
-        new = _ask(subject, _missing(asset), [idea["title"] for idea in ideas])
+        asked = pending(asset)
+        missing, ideas = _missing(asset, asked), _load(asset)
+        ideas += [{}] * (asked["first"] - 1 - len(ideas))  # l'idée n° N est à la place N : une série d'avant n'en a peut-être pas eu
+        link.event("Gemini", f"{missing} idée(s) demandée(s)", asset)
+        new = _ask(asked["subject"], missing, [idea["title"] for idea in ideas if idea])
         link.event("Gemini", "Idées : " + ", ".join(idea["title"] for idea in new), asset)
         save_json(ideas + new, asset / "ideas.json")
 
@@ -41,9 +43,8 @@ def _load(asset: Path) -> list[dict]:
     return json.loads(path.read_text()) if path.is_file() else []
 
 
-def _missing(asset: Path) -> int:
-    request = json.loads((asset / "request.json").read_text())
-    return request["proposals"] * request["series"] - len(_load(asset))
+def _missing(asset: Path, asked: dict) -> int:
+    return asked["proposals"] - max(0, len(_load(asset)) - asked["first"] + 1)
 
 
 def _ask(subject: str, count: int, already_proposed: list[str]) -> list[dict]:

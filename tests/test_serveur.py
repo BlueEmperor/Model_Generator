@@ -25,22 +25,24 @@ import config
 import jobs
 import projects
 import server
-from state import card, load_json
+from state import card, load_json, origin, series
 
+PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 # La vraie pipeline, avec de fausses étapes : quatre images par série (Flow oublie la 3), puis chaque question à son tour.
 # Le brut calcule 60 s, sauf si le dossier de l'objet contient « vite », « panne », « google_muet » ou « sans_brut ».
 # Avec « lent », le détourage dure 60 s. Avec « deconnecte », Flow attend 60 s une connexion à Google.
 FAKE = '''
-import json, subprocess, sys, time
+import json, signal, subprocess, sys, time
 from multiprocessing.connection import Connection
 from pathlib import Path
 sys.path.insert(0, {root!r})
 import link, pipeline
 from PIL import Image, ImageDraw
-from state import load_json
+from state import load_json, pending
 from services import flow
 from steps import clay, cutout, grid, heroes, ideas, rebuild, trellis, views
 def refused(*_, **__): raise AssertionError("un test ne lance aucun programme")
+signal.signal(signal.SIGINT, signal.default_int_handler)  # comme pipeline.py : ignoré si les tests tournent en arrière-plan
 subprocess.Popen = refused  # jamais les vrais agy, Flow, Colab ou rclone
 for step in sum(pipeline.STEPS, []):
     if step.__name__ not in ("steps.pick", "steps.clay", "steps.views", "steps.pick_views"):  # celles-ci, avec un faux Blender et un faux Flow
@@ -62,9 +64,11 @@ def heroes_run(assets):
         if (a / "deconnecte").exists():
             link.waiting("login")
             time.sleep(60)
-        request = load_json(a / "request.json")
+        asked = pending(a)
         for n in (1, 2, 4):
-            picture(a / "proposals" / f"{{request['proposals'] * (request['series'] - 1) + n:02d}}.png", "red")
+            if n <= asked["proposals"]:
+                picture(a / "proposals" / f"{{asked['first'] + n - 1:02d}}.png", "red")
+        heroes.close(a)
 
 def cutout_run(assets):
     for a in assets:
@@ -136,7 +140,8 @@ except Exception as error:
 
 
 SLOW = '''
-import sys, threading, time
+import signal, sys, threading, time
+signal.signal(signal.SIGINT, signal.default_int_handler)
 sys.path.insert(0, {root!r})
 from pathlib import Path
 import pipeline
@@ -162,6 +167,8 @@ with server.queue.lock:
     server.queue.add(Path({asset!r}))
 server.serve()
 '''
+
+expect.set_options(timeout=15_000)  # les autres tests tournent en même temps
 
 
 class Serveur(unittest.TestCase):
@@ -514,10 +521,7 @@ class Serveur(unittest.TestCase):
         self.assertIn("pas prête", self.order("start", asset, step=1)["error"])
         self.assertEqual(self.order("start", asset, step=0), {})
         self.wait(lambda: self.question(asset))
-        self.assertEqual((load_json(asset / "request.json")["proposals"], config.PROPOSALS), (6, 6))  # utilisé, donc proposé au prochain objet
-        self.assertEqual(self.order("series", asset, description="une malle"), {})
-        self.wait(lambda: self.question(asset))
-        self.assertEqual((card(asset)["description"], load_json(asset / "request.json")["subject"]), ("une malle",) * 2)
+        self.assertEqual((series(asset)[0]["proposals"], config.PROPOSALS), (6, 6))  # utilisé, donc proposé au prochain objet
 
         by_hand, draft = self.create("Canon", "Brouillon")
         Image.new("RGBA", (8, 8)).save(by_hand / "hero_cut.png")
@@ -531,9 +535,47 @@ class Serveur(unittest.TestCase):
         self.assertTrue((asset / "ideas.json").exists())  # refusé : rien n'est archivé
         self.assertEqual(self.order("rerun", asset, step=0, settings={"count": 2}), {})
         self.wait(lambda: self.question(asset))
-        self.assertEqual(load_json(asset / "archives/reprise_01/request.json")["proposals"], 6)
-        request = load_json(asset / "request.json")
-        self.assertEqual((request["proposals"], request["series"], request["subject"]), (2, 1, "une malle"))
+        self.assertEqual(load_json(asset / "archives/reprise_01/request.json")["series"][0]["proposals"], 6)
+        self.assertEqual([(one["proposals"], one["subject"]) for one in series(asset)], [(2, "un coffre")])
+
+    def test_series(self):
+        """Chaque série garde sa demande. Demandée en plus d'un héros, elle ne touche ni à lui, ni à la suite, ni à la question posée."""
+        [coffre] = self.create("Coffre")
+        self.order("settings", coffre, changes={"count": 2})
+        asked = {"description": "une malle", "model": "Nano Banana 2.1", "count": 4, "references": [{"name": "ref.png", "url": PIXEL}]}
+        self.assertIn("pas encore", self.order("series", coffre, **asked)["error"])
+        self.order("start", coffre, step=0)
+        self.wait(lambda: self.question(coffre) == "hero")
+        self.assertIn("1 à 8", self.order("series", coffre, **asked | {"count": 9})["error"])
+        self.assertEqual(self.order("series", coffre, **asked), {})
+        self.wait(lambda: self.question(coffre) == "hero")
+        shown = self.shown(coffre)
+        self.assertEqual([(s["description"], s["model"], s["count"], len(s["references"])) for s in shown["series"]], [("un objet, Coffre", "Nano Banana 3", 2, 0), ("une malle", "Nano Banana 2.1", 4, 1)])
+        self.assertEqual([(h["number"], h["series"]) for h in shown["heroes"]], [(1, 1), (2, 1), (3, 2), (4, 2), (6, 2)])
+
+        # Le héros de la première série rend sa description à l'objet : c'est elle qui guide les vues.
+        (coffre / "vite").touch()
+        self.order("hero", coffre, number=2)
+        self.wait(lambda: self.question(coffre) == "drive")
+        self.assertIn("arrête-le", self.order("series", coffre, **asked)["error"])
+        self.assertEqual((card(coffre)["description"], card(coffre)["references"], origin(coffre)["proposals"]), ("un objet, Coffre", [], 2))
+        self.order("drive", coffre)
+        self.wait(lambda: self.question(coffre) == "front")
+        before = {path: path.read_bytes() for path in coffre.rglob("*") if path.is_file() and path.name not in ("objet.json", "request.json", "ideas.json", "images.json")}
+        self.assertEqual(self.order("series", coffre, **asked | {"description": "un coffret", "references": []}), {})
+        self.wait(lambda: len(self.shown(coffre)["heroes"]) == 8 and self.idle())
+        self.assertEqual((self.question(coffre), self.data()["queue"], card(coffre)["description"]), ("front", [], "un objet, Coffre"))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+        # Arrêtée, elle se reprend ou s'abandonne, et la question revient.
+        (coffre / "deconnecte").touch()
+        self.order("series", coffre, **asked)
+        self.wait(lambda: self.question(coffre) == "login")
+        self.assertIn("abandonner", self.order("abandon", coffre)["error"])
+        self.order("stop", coffre)
+        self.assertEqual((self.state(coffre)[0], self.shown(coffre)["run"]["extra"]), ("stopped", True))
+        self.assertEqual(self.order("abandon", coffre), {})
+        self.assertEqual((self.question(coffre), len(self.shown(coffre)["heroes"])), ("front", 8))
 
     def test_projets(self):
         """Créer, ouvrir, choisir : la page retrouve la dernière sélection."""
@@ -668,7 +710,7 @@ class Serveur(unittest.TestCase):
                 return page
 
             def pill(text):
-                expect(page.locator(".stage.live .pill")).to_have_text(text, timeout=15_000)
+                expect(page.locator(".stage.live .pill")).to_have_text(text)
 
             def answer(*clicks):
                 page.click(".live [data-a=answer]")
@@ -745,7 +787,7 @@ class Serveur(unittest.TestCase):
             page.click("[data-a=start-0]")
             pill("À valider")
             self.assertTrue(page.title().startswith("À toi"))
-            self.assertEqual(load_json(coffre / "request.json")["proposals"], 5)
+            self.assertEqual(series(coffre)[0]["proposals"], 5)
             self.assertEqual((epee / "objet.json").read_bytes(), untouched)
             self.assertEqual(page.locator(".live [data-a=stop]").count(), 0)  # rien ne tourne : la question attend sur le disque
 

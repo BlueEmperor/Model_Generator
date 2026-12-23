@@ -220,17 +220,22 @@ def edit(asset: Path, changes: dict) -> None:
     if "description" in changes:
         new["description"] = _text(changes["description"])
     if "references" in changes:
-        kept = {f"ref-{path.name}": path.name for path in (asset / "refs").glob("*")}
-        images = [kept.get(_key_of(asset, one["url"])) or _image(one) for one in changes["references"]]  # tout est vérifié avant d'écrire
-        new["references"] = [
-            {"name": str(one["name"]), "file": image} if isinstance(image, str) else _save(asset, *image)
-            for one, image in zip(changes["references"], images)
-        ]
+        new["references"] = save_references(asset, changes["references"])
     with writing:
         update(asset, **new)
         folders = read(root_of(asset))["folders"]
         if new.get("folder") and new["folder"] not in folders:
             update_project(root_of(asset), folders=[*folders, new["folder"]])
+
+
+def save_references(asset: Path, wanted: list[dict]) -> list[dict]:
+    """Les images que la page envoie, ou celles qu'elle tient de ce serveur."""
+    kept = {f"ref-{path.name}": path.name for path in (asset / "refs").glob("*")}
+    images = [kept.get(_key_of(asset, one["url"])) or _image(one) for one in wanted]  # tout est vérifié avant d'écrire
+    return [
+        {"name": str(one["name"]), "file": image} if isinstance(image, str) else _save(asset, *image)
+        for one, image in zip(wanted, images)
+    ]
 
 
 def _key_of(asset: Path, url: str) -> str | None:

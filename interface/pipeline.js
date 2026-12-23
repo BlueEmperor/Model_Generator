@@ -61,6 +61,7 @@ function mainAction(i){
 }
 function info(i){
  const a=data.asset,s=a.steps[i]
+ if(!i&&a.run.extra&&s.status==='running')return '<p>Ton héros ne change pas. Après cette série, la suite attendra que tu la relances.</p>'
  switch(s.status){
  case 'waiting':return `<p class="notice">${QUESTIONS[s.question].text}</p>`
  case 'blocked':{
@@ -96,10 +97,11 @@ function stepCard(i){
   const body=edit?descriptionForm(a):i===3&&st!=='blocked'?resultPanel():!i&&s.question==='hero'?heroRibbon():''
   const controls=btn('settings-'+i,'SlidersHorizontal',(locked?'Réglages utilisés':'Réglages')+ic(settings?'ChevronUp':'ChevronDown',14),'settingsBtn','',`aria-expanded="${settings}"`)
   const stop=st==='waiting'&&busy(a)?btn('stop','Square','Arrêter','stop border'):''
+  const drop=!i&&a.run.extra&&['stopped','error'].includes(st)?btn('abandon','X','Abandonner la série','border'):''
   const note=i===1&&a.run.gpu?`<small>GPU · ${safe(a.run.gpu)}</small>`:''
   content=`<div class="detail">${body}${tasks}${info(i)}
   ${settings?st==='done'&&imported(i)?`<p>Fichier importé · ${safe(imported(i).name)}</p>`:settingsGrid(i,locked):''}
-  <div class="row actionbar">${controls}${note}<div class="grow"></div>${stop}${mainAction(i)}</div></div>`
+  <div class="row actionbar">${controls}${note}<div class="grow"></div>${stop}${drop}${mainAction(i)}</div></div>`
  }else if(live)content=`<div class="row collapsed">${mainAction(i)}</div>`
  return `<article class="stage ${safe(st)} ${live?'live':''}" id="step${i}"><span class="pin">${statusIcon(st)}</span>${head}${content}</article>`
 }
@@ -144,6 +146,7 @@ const pipelineActions={
  auto(i){command('auto',{step:+i,enabled:!data.asset.auto[i]})},
  start(i){command('start',{step:+i})},
  dequeue(){command('dequeue')},
+ abandon(){command('abandon')},
  stop(){
   const a=data.asset,s=a.steps[liveStep()]
   if(!s)return // il vient de finir

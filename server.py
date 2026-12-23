@@ -24,7 +24,7 @@ import settings
 from jobs import Queue
 from services import limits
 from snapshot import live, media, snapshot
-from state import card, hero_ready, title
+from state import card, hero_ready, origin, pending, title
 from steps import clay, pick, pick_views, rebuild, trellis
 
 MAX_BODY = 500_000_000  # les images de référence
@@ -136,6 +136,8 @@ def _reset(asset: Path, step: int, also: tuple[str, ...] = ()) -> None:
 
 def _new_version(asset: Path) -> None:
     projects.update(asset, version=card(asset)["version"] + 1, question=None, answer=None, failed=None)
+    if (pending(asset) or {}).get("extra"):  # sinon elle passerait avant ce qui vient d'être demandé
+        pick.abandon(asset)
 
 
 def _restart(asset: Path, content: dict) -> None:
@@ -152,17 +154,35 @@ def _hero(asset: Path, content: dict) -> None:
         raise ValueError("Cette proposition n'existe pas.")
     _forget_hero(asset)
     pick.keep(asset, content["number"])
+    if (asked := origin(asset))["subject"]:  # None : une série d'avant, qui ne l'a pas gardée
+        projects.update(asset, description=asked["subject"], references=asked["references"])
     queue.add(asset, first=True)
 
 
 def _series(asset: Path, content: dict) -> None:
-    description = content["description"].strip() or card(asset)["description"]
+    """Le héros déjà choisi et tout ce qui en dépend restent : la série n'ajoute que des images."""
     if not (asset / "request.json").is_file():
         raise ValueError("Cet objet n'a pas encore de proposition.")
-    _forget_hero(asset)
-    projects.update(asset, description=description)
-    pick.new_series(asset, description)
-    queue.add(asset, first=True)
+    if queue.running(asset.name) or asset.name in queue.waiting():
+        raise ValueError("Cet objet calcule ou attend dans la file. Demande une série quand il aura fini, ou arrête-le.")
+    if not (description := content["description"].strip()):
+        raise ValueError("Il faut une description.")
+    references = projects.save_references(asset, content["references"])
+    settings.write(asset, {key: content[key] for key in ("model", "count")})
+    if hero_ready(asset):
+        question = card(asset).get("question")  # l'avant ou les vues attendront encore après
+    else:
+        question = None
+        projects.update(asset, description=description, references=references)
+    pick.new_series(asset, description, references)
+    queue.add(asset, first=True, question=question)
+
+
+def _abandon(asset: Path, _content: dict) -> None:
+    if not (pending(asset) or {}).get("extra") or live(asset, queue)[1] not in ("stopped", "error"):
+        raise ValueError("Cet objet n'a pas de série à abandonner.")
+    pick.abandon(asset)
+    projects.update(asset, failed=None)
 
 
 def _forget_hero(asset: Path) -> None:
@@ -204,7 +224,7 @@ ASSET_ACTIONS = {
     "auto": lambda asset, content: _auto(asset, content["step"], content["enabled"]),
     "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart,
     "stop": _stop,
-    "hero": _hero, "series": _series,
+    "hero": _hero, "series": _series, "abandon": _abandon,
     "drive": _drive, "front": _front, "views": _views,
     "move": lambda asset, content: queue.move(asset, content["before"]),
     "dequeue": lambda asset, _content: queue.remove(asset),

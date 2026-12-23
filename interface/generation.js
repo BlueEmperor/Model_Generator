@@ -125,17 +125,17 @@ function heroRibbon(){
  return `<div class="ribbon">${data.asset.heroes.slice(-8).map(h=>btn('image-'+h.image,'',pic(h.image),'',h.name,has(h.image)?'':'disabled')).join('')}</div>`
 }
 function seriesForm(){
- const a=data.asset
- const full=!LATER.has('seriesInputs')
- popup('Nouvelle série',`<form data-kind="series"><p>${full?'Les séries précédentes et ton héros restent disponibles.':'Les propositions précédentes restent disponibles.'}</p>
+ const a=data.asset,fields=()=>['model','count'].map(field).join('')
+ revision={settings:{...a.settings},redraw(){$('dialog .inline').innerHTML=fields()}}
+ popup('Nouvelle série',`<form data-kind="series"><p>Les séries précédentes restent disponibles.${a.run.hero?' Ton héros et la suite ne changent pas.':''}</p>
  <label>Description<textarea name="description" required rows="3">${safe(a.description)}</textarea></label>
- ${full?`<label>Propositions<input type="number" min="1" max="8" value="${+a.settings.count}" name="count" required></label>
+ <div class="inline settingsGrid">${fields()}</div>
  <label class="upload">${ic('ImagePlus')} Ajouter des références<input type="file" name="images" multiple accept="image/png,image/jpeg,image/webp"></label>
- ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}`:''}
- ${!full&&a.run.hero?consequences(0,false,false):''}
+ ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}
  ${footer(btn('gallery','','Retour'),submit('Demander une série'))}</form>`)
 }
 function heroGallery(){
+ revision=null
  const a=data.asset,chosen=panels().selected
  const choice=h=>`<div class="proposal">
  ${btn('zoomHero-'+h.number,'',pic(h.image),'','Agrandir · '+h.name,has(h.image)?'':'disabled')}
@@ -315,11 +315,9 @@ const generationForms={
   requestAnimationFrame(()=>$('[name=description]')?.focus())
  },
  async series(form){
-  if(LATER.has('seriesInputs'))return confirmAction('series',{description:form.get('description').trim()})
   const references=[...(form.has('inherit')?data.asset.references:[]),...localRefs(form.getAll('images'))]
-  command('series',{description:form.get('description').trim(),count:+form.get('count'),mode:data.asset.settings.mode,references})
-  heroGallery()
-  dialog.scrollTop=dialog.scrollHeight
+  const {model,count}=revision.settings
+  await confirmAction('series',{description:form.get('description').trim(),model,count,references})
  },
  import(form){
   const {hero,file,cut}=importing

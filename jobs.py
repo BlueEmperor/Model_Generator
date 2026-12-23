@@ -176,14 +176,14 @@ class Queue:
 
     # --- Les ordres, sous `lock` ---
 
-    def add(self, asset: Path, first: bool = False) -> None:
-        """Demande une nouvelle exécution : dès maintenant, tout ce qui visait la précédente est refusé."""
+    def add(self, asset: Path, first: bool = False, question: dict | None = None) -> None:
+        """Demande une nouvelle exécution : dès maintenant, tout ce qui visait la précédente est refusé. `question` : celle qui attendra encore après."""
         if (job := self.jobs.get(asset.name)) and job.running:  # son processus finit de se fermer
             job.wait()
         if self._held(asset):  # l'utilisateur relance lui-même un objet sur cet outil : il a vérifié
             self.held = None
         with projects.writing:
-            projects.update(asset, run=card(asset)["run"] + 1, question=None)
+            projects.update(asset, run=card(asset)["run"] + 1, question=question)
             if first or asset.name not in self.names:
                 others = [name for name in self.names if name != asset.name]
                 before = [name for name in others if self.running(name)] if first else others  # juste après les calculs en cours, ou à la fin

@@ -286,7 +286,7 @@ Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalit
 - **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `hero`, `drive`, `front`, `views`, `enqueue`, `move`, `dequeue` et `continue`. Il vérifie `project`, `asset` et `run`.
 - **Écarts à connaître pour la suite** :
   - `data.assets` ne contient que des résumés, sauf pour l'objet affiché, dont `live.js` remet le détail dans la liste. Comparer deux objets (lot 5) demandera un second détail au serveur.
-  - `mode` et `autoViews` sont refusés comme réglages jusqu'au lot 4. `series` ne prend que `description`.
+  - `mode` et `autoViews` sont refusés comme réglages jusqu'à leur partie du lot 4.
   - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file si son outil est occupé.
   - `trash`, `duplicate`, `variants`, `importHero` et `importRaw` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
   - Le modèle et le nombre d'images sont figés au premier départ : après un arrêt, la page les montre verrouillés. « Modifier et recommencer » les change.

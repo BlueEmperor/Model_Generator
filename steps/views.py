@@ -5,7 +5,7 @@ from pathlib import Path
 import config
 import link
 from services import flow
-from state import card, load_json, save_png, setting, title
+from state import card, origin, save_png, setting, title
 from steps import clay
 
 CAMERAS = {
@@ -59,9 +59,9 @@ def paint(todo: dict[Path, list[str]]) -> None:
     with flow.open_page() as page:
         for asset, views in todo.items():
             link.event("Flow", f"{len(views)} vue(s) demandée(s)", asset)
-            request = load_json(asset / "request.json")  # absent si le héros a été déposé à la main
-            wanted = request.get("image_model") or setting(asset, "IMAGE_MODEL")
-            subject = request.get("subject") or card(asset).get("description") or title(asset)
+            asked = origin(asset)
+            wanted = asked.get("image_model") or setting(asset, "IMAGE_MODEL")
+            subject = asked.get("subject") or card(asset).get("description") or title(asset)
             (asset / "views" / "attempts").mkdir(exist_ok=True)
             for n, image in flow.generate(
                 page,

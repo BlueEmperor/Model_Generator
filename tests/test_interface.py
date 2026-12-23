@@ -323,6 +323,40 @@ class Interface(unittest.TestCase):
         self.assertEqual(page.evaluate("[data.assets[3].settings.count, library().length]"), [8, 3])
         self.assertEqual(self.errors, [])
 
+    def test_series(self):
+        """Une série en plus garde ses propres entrées, et ne change ni le héros ni la suite."""
+        page = self.page
+        page.clock.install()
+        self.open("front")
+        page.click("[data-a=gallery] >> nth=0")
+        page.click("dialog [data-a=series]")
+        page.fill("dialog [name=description]", "Un robot <b>rouge</b>")
+        page.click("dialog [data-a=adjust-count-Minus]")
+        page.click("dialog #model")
+        page.click("#options button:has-text('2.1')")
+        self.assertEqual(page.input_value("dialog [name=description]"), "Un robot <b>rouge</b>")
+        page.click("dialog .primary")
+        self.assertEqual(self.state(), ["running", 0])
+        self.assertIn("Ton héros ne change pas", page.inner_text(".live"))
+        page.click(".live [data-a=stop]")
+        page.click("[data-a=halt]")
+        page.clock.run_for(1000)
+        page.click(".live [data-a=resume]")
+        page.clock.run_for(1600)
+        self.assertEqual(self.state(), ["waiting", 2])
+        self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.run.imageModel, data.asset.description.includes('rouge')]"), [2, "Nano Banana 3", False])
+        self.assertEqual(page.evaluate("data.asset.series.map(s => [s.model, s.count])"), [["Nano Banana 3", 8], ["Nano Banana 2.1", 7]])
+        page.click("[data-a=gallery] >> nth=0")
+        self.assertIn("Série 02 · 7 propositions", page.inner_text("dialog"))
+        page.click("dialog [data-a=series]")
+        page.click("dialog .primary")
+        page.click(".live [data-a=stop]")
+        page.click("[data-a=halt]")
+        page.clock.run_for(1000)
+        page.click(".live [data-a=abandon]")
+        self.assertEqual((self.state(), page.evaluate("data.asset.series.length")), (["waiting", 2], 2))
+        self.assertEqual(self.errors, [])
+
     def test_suivi(self):
         """Le badge compte ce qui demande une intervention ; la file se réordonne et se vide sans perdre d'objet."""
         page = self.page

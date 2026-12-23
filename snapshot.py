@@ -11,7 +11,7 @@ import config
 import pipeline
 import projects
 import settings
-from state import card, hero_ready, load_json, title
+from state import card, hero_ready, load_json, origin, pending, series, title
 from steps import clay, pick_views, rebuild, trellis, views
 
 # Le fichier ou dossier qui dit qu'une étape a déjà été commencée.
@@ -85,17 +85,18 @@ def _details(asset: Path, queue, line: dict) -> dict:
     agent = about["used"].get("AGENT")
     addresses = _addresses(asset, pictures)
     job = queue.jobs.get(asset.name)
-    series, heroes = _heroes(asset, request, addresses)
+    asked, heroes = _heroes(asset, addresses)
     return {
         "description": about["description"],
         "references": [{"name": one["name"], "url": addresses[f"ref-{one['file']}"]} for one in about["references"] if f"ref-{one['file']}" in addresses],
         "media": addresses,
-        "series": series, "heroes": heroes,
+        "series": asked, "heroes": heroes,
         "run": line["run"] | {
             "front": next((view for view, turn in clay.TURNS.items() if turn == camera.get("turn")), None),
             "raw": None,
             "hero": (request.get("chosen") if request else 1) if hero_ready(asset) else None,
-            "imageModel": request.get("image_model"),
+            "extra": bool((pending(asset) or {}).get("extra")),
+            "imageModel": origin(asset).get("image_model"),
             "agent": settings.AGENTS[agent] if agent and (asset / "rebuild").exists() else None,
             "model": rebuild.done(asset),
             "gpu": result.get("gpu_name", "").removeprefix("NVIDIA ") or None,
@@ -117,7 +118,7 @@ def _unreadable(asset: Path, project: str, error: Exception) -> dict:
     return {
         "slug": asset.name, "name": asset.name, "project": project, "folder": "", "parent": None, "group": False, "trashed": False,
         "thumb": None, "missing": [], "media": {}, "version": 1, "auto": [False] * 4, "steps": steps,
-        "run": {"id": None, "pass": 0, "front": None, "raw": None, "hero": None, "imageModel": None, "agent": None, "model": False, "gpu": None, "started": None, "ended": None},
+        "run": {"id": None, "pass": 0, "front": None, "raw": None, "hero": None, "extra": False, "imageModel": None, "agent": None, "model": False, "gpu": None, "started": None, "ended": None},
         "description": "", "references": [], "series": [], "heroes": [], "views": [], "passes": [], "critiques": [], "report": None, "events": [], "settings": None,
     }
 
@@ -224,24 +225,27 @@ def _summary(number: int, asset: Path, passes: int) -> str:
     return f"Passe {passes:03d}" if passes else "Aucune passe"
 
 
-def _heroes(asset: Path, request: dict, addresses: dict[str, str]) -> tuple[list[dict], list[dict]]:
+def _heroes(asset: Path, addresses: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """Les séries et leurs images. Un héros déposé à la main forme une série importée."""
-    if not request:
+    if not (every := series(asset)):
         if not (hero := _hero(asset)):
             return [], []
         file = {"name": hero.name, "url": addresses["hero"]}
-        series = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1}
-        return [series], [{"number": 1, "name": title(asset), "image": "hero", "series": 1}]
-    titles = [idea["title"] for idea in load_json(asset / "ideas.json") or []]
+        one = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1}
+        return [one], [{"number": 1, "name": title(asset), "image": "hero", "series": 1}]
+    titles = [idea.get("title", "") for idea in load_json(asset / "ideas.json") or []]
     numbers = sorted(int(path.stem) for path in (asset / "proposals").glob("[0-9]*.png"))  # Flow peut en oublier
-    count, last = request["proposals"], request["series"]
-    joined = [{"name": file, "url": addresses[f"ref-{file}"]} for file in request.get("references", []) if f"ref-{file}" in addresses]
-    # Seule la dernière demande est gardée : la description et les références des séries d'avant ne sont plus connues.
-    series = [
-        {"id": n, "mode": "ideas", "model": request["image_model"], "count": count} | ({"description": request["subject"], "references": joined} if n == last else {"description": None, "references": []})
-        for n in range(1, last + 1)
+    shown = [
+        {
+            "id": n, "mode": one["mode"], "model": one["image_model"], "count": one["proposals"], "description": one["subject"],
+            "references": [{"name": ref["name"], "url": addresses[key]} for ref in one["references"] if (key := f"ref-{ref['file']}") in addresses],
+        }
+        for n, one in enumerate(every, start=1)
     ]
-    return series, [{"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": (n - 1) // count + 1} for n in numbers]
+    return shown, [
+        {"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": sum(one["first"] <= n for one in every)}
+        for n in numbers
+    ]
 
 
 def _views(asset: Path, queue, pictures: dict[str, Path]) -> list[dict]:

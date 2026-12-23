@@ -18,7 +18,9 @@ import link
 import pipeline
 import projects
 import settings
+import state
 from services import flow
+from state import card
 from steps import cutout, heroes, ideas, pick
 
 REAL_OPEN_PAGE = flow.open_page  # remplacée dans tous les tests
@@ -77,7 +79,7 @@ class Etape1(unittest.TestCase):
             pipeline.prepare(asset)
         projects.edit(asset, {"description": " Épée à énergie "})
         pipeline.prepare(asset)
-        request = json.loads((asset / "request.json").read_text())
+        [request] = state.series(asset)
         self.assertEqual((request["subject"], request["image_model"], request["proposals"]), ("Épée à énergie", config.IMAGE_MODELS[1], 3))
         projects.edit(asset, {"description": "autre chose", "references": []})  # n'atteint pas la demande déjà partie
 
@@ -85,37 +87,57 @@ class Etape1(unittest.TestCase):
         self.step(heroes, asset)
         self.assertEqual([path.suffix for path in self.references], [".jpg"])
         self.assertTrue(self.references[0].is_file())
-        self.assertFalse(heroes.done(asset))
+        self.assertTrue(heroes.done(asset))  # l'image oubliée ne bloque rien
+        (asset / "images.json").unlink()  # comme si la pipeline avait été coupée avant la fin
         self.step(heroes, asset)  # relance : seule l'image manquante est redemandée
         self.assertEqual([len(p) for p in self.prompts], [3, 1])
         self.assertIn("Épée à énergie 2.", self.prompts[1][0])
 
-        with self.assertRaises(link.Waiting):  # la question est posée malgré l'image oubliée
+        with self.assertRaises(link.Waiting):
             self.step(pick, asset)
-        pick.new_series(asset, "une hache")
+        projects.update(asset, settings=card(asset)["settings"] | {"PROPOSALS": 4})
+        pick.new_series(asset, "une hache", [])
         self.step(ideas, asset)
         self.step(heroes, asset)
         pick.keep(asset, 6)
         self.assertIn("une hache 4.", self.prompts[2][0])
         self.assertEqual(self.references, [])  # retirée entre-temps
-        request = json.loads((asset / "request.json").read_text())
-        self.assertEqual((request["subject"], request["series"], request["chosen"]), ("une hache", 2, 6))
-        self.assertEqual(len(list((asset / "proposals").glob("*.png"))), 5)
-        self.assertTrue(all(step.done(asset) for step in (ideas, heroes, pick)))  # malgré l'image oubliée
+        self.assertEqual([(one["subject"], one["first"]) for one in state.series(asset)], [("Épée à énergie", 1), ("une hache", 4)])
+        self.assertEqual(len(list((asset / "proposals").glob("*.png"))), 6)
+        self.assertTrue(all(step.done(asset) for step in (ideas, heroes, pick)))
 
+        # Une série en plus : le héros reste, et rien de ce qui le suit n'est refait.
         (asset / "hero_cut.png").touch()
-        (asset / "hero.png").unlink()  # pour rechoisir
-        pick.new_series(asset, "")
+        pick.new_series(asset, "un arc", [])
+        self.assertFalse(ideas.done(asset))
         self.step(ideas, asset)
-        self.step(heroes, asset)
+        with patch.object(link, "pause") as paused:
+            pipeline.run(asset)
+        paused.assert_called_once()
+        self.assertEqual([len(p) for p in self.prompts], [3, 1, 4, 4])  # l'image oubliée n'est pas redemandée
+        self.assertEqual(state.origin(asset)["subject"], "une hache")
+        self.assertTrue(all(step.done(asset) for step in pipeline.STEPS[0]))
         pick.keep(asset, 1)
-        self.assertEqual([len(p) for p in self.prompts], [3, 1, 3, 3])  # l'image oubliée n'est pas redemandée
-        self.assertTrue((asset / "hero.png").is_file())
+        self.assertEqual(state.origin(asset)["subject"], "Épée à énergie")
         self.assertFalse((asset / "hero_cut.png").exists())
 
         before = (asset / "request.json").read_text()
         pipeline.prepare(asset)  # déjà demandé : repris sans rien changer
         self.assertEqual((asset / "request.json").read_text(), before)
+
+    def test_ancienne_demande(self):
+        """Une demande d'avant les séries séparées : lue sans être réécrite, et une nouvelle série s'y ajoute."""
+        [asset] = projects.create_assets(self.project, [{"name": "coffre"}], {})
+        old = {"subject": "un coffre", "references": ["a.png"], "proposals": 2, "series": 2, "image_model": "Nano Banana 2.1", "chosen": 1}
+        (asset / "request.json").write_text(json.dumps(old))
+        (asset / "ideas.json").write_text(json.dumps(fake_ask("coffre", 4, [])))
+        (asset / "hero.png").touch()
+        self.assertTrue(all(step.done(asset) for step in (ideas, heroes, pick)))  # même s'il manque des images
+        self.assertEqual([(one["first"], one["subject"], len(one["references"])) for one in state.series(asset)], [(1, None, 0), (3, "un coffre", 1)])
+        self.assertEqual(json.loads((asset / "request.json").read_text()), old)
+        pick.new_series(asset, "une malle", [])
+        self.assertEqual([(one["first"], one["subject"]) for one in state.series(asset)], [(1, None), (3, "un coffre"), (5, "une malle")])
+        self.assertEqual(json.loads((asset / "request.json").read_text())["chosen"], 1)
 
     def test_heros_depose_a_la_main(self):
         [asset] = projects.create_assets(self.project, [{"name": "coffre"}], {})

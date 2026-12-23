@@ -66,7 +66,7 @@ const EXAMPLE = {
   version: 1, // numéro de version des résultats
   auto: [false, true, true, true], // lancement à la fin de l’étape précédente
   // heroes[].number identifie une proposition, image sa clé média, series sa série.
-  // Séries avec id, description, references, count, mode et model d’origine. Un héros importé a sa propre série :
+  // Séries avec id, description, references, count, mode et model d’origine : description est null si elle n’a pas été gardée. Un héros importé a sa propre série :
   // mode import, file = { name, url }, cut = vrai si l’image était déjà détourée.
   series: [],
   // run.id identifie l’exécution à cibler. run.front est l’orientation validée.
@@ -77,7 +77,8 @@ const EXAMPLE = {
     id: 1, front: null,
     raw: null, // { name, url } du GLB importé, null si le brut vient de TRELLIS
     hero: 2, // null tant qu'il n'est pas choisi
-    imageModel: 'Nano Banana 3',
+    extra: false, // vrai pendant qu’une série demandée en plus se dessine : le héros et la suite ne changent pas
+    imageModel: 'Nano Banana 3', // demandé pour la série du héros ; null s’il est importé
     agent: 'ChatGPT',
     pass: 7, // 0 avant la première ; ici la passe livrée ; la 008 n'est que le contrôle final
     model: true, // rebuild/model.glb existe

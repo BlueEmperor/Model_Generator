@@ -190,7 +190,7 @@ const HELP={
 function toggle(action,label,on,title=label){
  return btn(action,'',`${label}<i></i>`,'switch',title,`role="switch" aria-checked="${on}"`)
 }
-let revision=null
+let revision=null // réglages pas encore appliqués : { step, settings }, ou { settings, redraw } pour une nouvelle série
 function values(){
  if(dialog.open&&dialog.matches('.machine'))return data.machine
  return revision?.settings??data.asset?.settings??{}
@@ -202,7 +202,7 @@ function setting(key,input){
 async function saveSettings(changes,redraw=true){
  if(revision){
   Object.assign(revision.settings,changes)
-  if(redraw)revisionForm()
+  if(redraw)(revision.redraw??revisionForm)()
  }else if(dialog.matches('.machine')){
   const saved=command('machine',{changes})
   if(redraw)machineForm()
@@ -214,9 +214,9 @@ async function saveSettings(changes,redraw=true){
 }
 /** Ce que Reprendre ne change plus : la demande partie au premier départ, et la taille des rendus déjà orientés. */
 function frozen(i){
- const {series,run,used,steps}=data.asset
+ const {series,run,used,steps}=data.asset,asked=series.at(-1)
  if(DEMO||revision||!['queued','stopped','error'].includes(steps[i].status))return {}
- return [run.imageModel?{model:run.imageModel,count:series.at(-1)?.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
+ return [asked?{model:asked.model,count:asked.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
 }
 function settingsGrid(i,locked=false){
  const a=data.asset,finished=a.steps[i].status==='done'

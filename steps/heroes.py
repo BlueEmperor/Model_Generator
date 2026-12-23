@@ -6,7 +6,7 @@ from pathlib import Path
 import config
 import link
 from services import flow
-from state import hero_ready, save_png
+from state import hero_ready, load_json, pending, save_json, save_png
 
 # Prompt pensé pour TRELLIS : ce qui suit l'idée est identique pour toutes les images.
 STYLE = """[STYLE]
@@ -23,35 +23,45 @@ One single object, alone and complete, with plain unmarked surfaces (free of tex
 
 
 def done(asset: Path) -> bool:
-    return hero_ready(asset) or not _missing(asset)
+    asked = pending(asset)
+    return not _missing(asset, asked) if asked else hero_ready(asset)
 
 
 def run(assets: list[Path]) -> None:
     with flow.open_page() as page:
         for asset in assets:
-            missing = _missing(asset)
+            asked, ideas = pending(asset), json.loads((asset / "ideas.json").read_text())
+            missing = _missing(asset, asked)
             link.event("Flow", f"{len(missing)} image(s) demandée(s)", asset)
             (asset / "proposals").mkdir(exist_ok=True)
-            files = list(missing)
-            request = json.loads((asset / "request.json").read_text())
-            wanted = request["image_model"]
-            # Les demandes d'avant les projets n'ont pas de liste : toutes les images de refs/ comptent.
-            references = [asset / "refs" / name for name in request["references"]] if "references" in request else sorted((asset / "refs").glob("*"))
+            references = [asset / "refs" / reference["file"] for reference in asked["references"]]
             for n, image in flow.generate(
                 page,
-                requests=[(_prompt(idea), references) for idea in missing.values()],
-                models=config.IMAGE_MODELS[config.IMAGE_MODELS.index(wanted):],
+                requests=[(_prompt(ideas[number - 1]), references) for number in missing],
+                models=config.IMAGE_MODELS[config.IMAGE_MODELS.index(asked["image_model"]):],
             ):
-                save_png(image, files[n])
+                save_png(image, _file(asset, missing[n]))
+            close(asset)
 
 
-def _missing(asset: Path) -> dict[Path, dict]:
-    """Les idées de la série en cours sans image : {fichier attendu: idée}."""
-    ideas = json.loads((asset / "ideas.json").read_text())
-    request = json.loads((asset / "request.json").read_text())
-    first = request["proposals"] * (request["series"] - 1) + 1
-    files = {asset / "proposals" / f"{n:02d}.png": idea for n, idea in enumerate(ideas, start=1) if n >= first}
-    return {file: idea for file, idea in files.items() if not file.is_file()}
+def close(asset: Path) -> None:
+    """Flow a fini : ce qu'il a oublié ne sera pas redemandé. Une image notée `null` dans images.json manque pour de bon."""
+    asked = pending(asset)
+    missing = _missing(asset, asked)
+    if len(missing) == asked["proposals"]:
+        raise RuntimeError("Flow n'a rendu aucune image, relance l'étape pour réessayer.")
+    save_json(load_json(asset / "images.json") | dict.fromkeys(map(str, missing)), asset / "images.json")
+
+
+def _missing(asset: Path, asked: dict) -> list[int]:
+    """Les numéros des images de cette série qui restent à dessiner."""
+    settled = load_json(asset / "images.json")
+    numbers = range(asked["first"], asked["first"] + asked["proposals"])
+    return [n for n in numbers if str(n) not in settled and not _file(asset, n).is_file()]
+
+
+def _file(asset: Path, number: int) -> Path:
+    return asset / "proposals" / f"{number:02d}.png"
 
 
 def _prompt(idea: dict) -> str:

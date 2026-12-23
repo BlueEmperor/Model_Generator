@@ -8,7 +8,7 @@ from pathlib import Path
 
 import config
 import projects
-from state import card, load_json, save_json, setting
+from state import card, load_json, origin, pending, save_json, setting
 
 AGENTS = {"codex": "ChatGPT", "claude": "Claude", "agy": "Gemini"}
 GPUS = ("L4", "A100")
@@ -66,10 +66,10 @@ def latest() -> dict:
 def started(asset: Path, step: str) -> None:
     """Une étape démarre : ses valeurs sont notées dans l'objet, et proposées aux prochains."""
     values = {name: setting(asset, name) for name in USED.get(step, [])}
-    if step == "ideas":  # figées dans la demande au premier départ, même si l'objet a changé depuis
-        request = load_json(asset / "request.json")
-        values = {"IMAGE_MODEL": request["image_model"], "PROPOSALS": request["proposals"]}
-    elif step == "views" and (asset / "request.json").is_file():  # les vues suivent le modèle du héros : rien n'a été choisi ici
+    if step == "ideas":  # figées dans la demande, même si l'objet a changé depuis
+        asked = pending(asset)
+        values = {"IMAGE_MODEL": asked["image_model"], "PROPOSALS": asked["proposals"]}
+    elif step == "views" and origin(asset).get("image_model"):  # les vues suivent le modèle du héros : rien n'a été choisi ici
         values = {}
     if values:
         with projects.writing:

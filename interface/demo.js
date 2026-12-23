@@ -20,6 +20,7 @@ const MOMENTS = {
 let moment = 'multi', serial=0, draining=false // draining : la file avance
 const timers = new Map()
 const interrupted = new Map()
+const drawing = new Map() // série en cours : ce qui a été demandé, et l’état des étapes à rendre après
 const states = {
  draft:[0,'draft'], ready:[0,'ready'], login:[0,'waiting',1,'login'], hero:[0,'waiting',2,'hero'],
  queued:[1,'queued'], raw:[1,'running',3], drive:[1,'waiting',2,'drive'], stopped:[1,'stopped',3],
@@ -28,7 +29,7 @@ const states = {
 }
 // Comme TOOLS (pipeline.py) et PARALLEL (config.py), sans Gemini : ici, les idées et les images ne font qu’un.
 const PARALLEL={Flow:1,'Détourage':1,Colab:1,Blender:3,Agent:1}
-const tool=a=>[a.run.hero?'Détourage':'Flow','Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
+const tool=a=>[a.run.hero&&!a.run.extra?'Détourage':'Flow','Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
 const users=a=>data.assets.filter(b=>b!==a&&busy(b)&&tool(b)===tool(a))
 const free=a=>users(a).length<PARALLEL[tool(a)]
 function reason(a){
@@ -38,13 +39,13 @@ function reason(a){
 function log(a,text,tool='Démo',level){
  a.events.unshift({time:new Date().toLocaleTimeString('fr-FR'),text,tool,level})
 }
-function addSeries(a,{description,references,count,mode}){
+function addSeries(a,{description,references,count,mode,model}){
  const id=a.series.length+1
- a.series.push({id,description,references,count,mode,model:a.settings.model})
+ a.series.push({id,description,references,count,mode,model})
  for(const hero of EXAMPLE.heroes.slice(0,count)){
    a.heroes.push({...hero, number:a.heroes.length+1, image:'p'+hero.number,series:id})
  }
- a.run.imageModel=a.settings.model
+ if(!a.run.hero)a.run.imageModel=model
 }
 function stage(a,i,status,finished=0,question){
  const s=a.steps[i]
@@ -86,6 +87,7 @@ function goTo(name){
  for(const timer of timers.values())clearTimeout(timer)
  timers.clear()
  interrupted.clear()
+ drawing.clear()
  moment=name
  data.queue=[]
  data.paused=name==='paused'
@@ -193,6 +195,8 @@ function unqueue(a){
 }
 function resetFrom(a,i){
  clearTimeout(timers.get(a))
+ drawing.delete(a)
+ a.run.extra=false
  if(runStatus(a)==='queued'&&liveStep(a)>=i)unqueue(a)
  a.version++
  a.steps.forEach((s,j)=>{if(j>=i)stage(a,j,'blocked')})
@@ -203,10 +207,20 @@ function resetFrom(a,i){
  Object.assign(a,{passes:[],report:null,critiques:[]})
  if(liveStep(a)===i)stage(a,i,i||a.description.trim()?'ready':'draft')
 }
+function draw(a){
+ stage(a,0,'running',1)
+ later(a,()=>{addSeries(a,drawing.get(a).inputs);restore(a)},1500)
+}
+function restore(a){
+ a.steps=drawing.get(a).steps
+ a.run.extra=false
+ drawing.delete(a)
+}
 function retain(a,number){
  const hero=a.heroes.find(h=>h.number===number)
  const series=a.series.find(s=>s.id===hero.series)
  a.run.hero=number
+ a.run.imageModel=series.model??null
  a.thumb=hero.image
  a.description=series.description
  a.references=series.references.slice()
@@ -294,10 +308,20 @@ const replies={
  // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
  login(a){addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},
  drive(a){compute(a,1,3)},
- // series : nouvelle description, references, count et mode, sans changer le héros actif.
- series(a,inputs){addSeries(a,inputs)},
+ // series : description, references, model et count de la nouvelle série. Refusée si l’objet calcule ou attend dans la file.
+ // Le héros actif et la suite ne changent pas, même une fois la série dessinée.
+ series(a,{description,references,model,count}){
+  if(busy(a)||runStatus(a)==='queued')return notify('Cet objet calcule ou attend dans la file.')
+  Object.assign(a.settings,{model,count})
+  drawing.set(a,{inputs:{description,references,model,count,mode:a.settings.mode},steps:structuredClone(a.steps)})
+  a.run.extra=!!a.run.hero
+  if(!a.run.hero)Object.assign(a,{description,references})
+  draw(a)
+ },
+ // abandon : oublie une série en plus, arrêtée ou en échec. L’objet reprend où il en était.
+ abandon:restore,
  // hero : number identifie l’image, même entre séries.
- hero(a,{number}){retain(a,number);start(a)},
+ hero(a,{number}){drawing.delete(a);retain(a,number);start(a)},
  // variants : choices = [{number,name}], enqueue lance ou laisse prêt au détourage.
  variants(a,{choices,enqueue}){
   let group=a
@@ -360,7 +384,8 @@ const replies={
  },
  resume(a){
   const i=liveStep(a),s=interrupted.get(a)??a.steps[i]
-  if(s.question)a.steps[i]={...s}
+  if(drawing.has(a))draw(a)
+  else if(s.question)a.steps[i]={...s}
   else if(i===0&&!a.run.hero)start(a)
   else compute(a,i,s.finished)
   log(a,'Travail repris')
