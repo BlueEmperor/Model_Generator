@@ -272,14 +272,15 @@ const replies={
   a.trashed=trashed
   if(trashed&&data.asset===a)data.asset=library()[0]??null
  },
- // duplicate : step = indice de départ, ou pass = passe à conserver.
+ // duplicate : step = indice de départ, ou pass = passe à conserver. La copie est indépendante et ne lance rien.
  duplicate(a,{step,pass}){
   const copy=structuredClone(a)
-  Object.assign(copy,{name:a.name+' · copie',slug:'o'+(++serial),parent:null,events:[]})
+  Object.assign(copy,{name:a.name+' · copie',slug:'o'+(++serial),parent:null,events:[],version:1})
   data.assets.push(copy)
   data.asset=copy
   if(pass){truncate(copy,pass);stage(copy,3,'ready')}
   else resetFrom(copy,step)
+  if(step===0)copy.heroes=copy.series=[]
  },
  // settings : changes contient uniquement les champs modifiés de l’objet.
  settings(a,{changes}){Object.assign(a.settings,changes)},

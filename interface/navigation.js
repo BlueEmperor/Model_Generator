@@ -173,7 +173,7 @@ const navigationActions={
  rename(){
   popup('Renommer ou ranger',`<form data-kind="rename"><label>Titre<input required pattern=".*\\S.*" name="name" value="${safe(data.asset.name)}"></label><label>Dossier<input list="folders" name="folder" value="${safe(data.asset.folder)}" placeholder="Aucun dossier"><datalist id="folders">${project().folders.map(f=>`<option value="${safe(f)}"></option>`).join('')}</datalist></label>${footer(cancel(),submit('Enregistrer'))}</form>`)
  },
- duplicate(){popup('Dupliquer depuis…',`<div class="files">${data.asset.steps.map((s,i)=>btn('copyStep-'+i,STEP_UI[i].icon,safe(s.name),'','',s.status==='blocked'?'disabled':'')).join('')}</div>`)},
+ duplicate(){popup('Dupliquer depuis…',`<div class="files">${data.asset.steps.map((s,i)=>btn('copyStep-'+i,STEP_UI[i].icon,safe(s.name),'','',data.asset.steps.slice(0,i).every(s=>s.status==='done')?'':'disabled')).join('')}</div>`)},
  copyStep(i){query='';confirmAction('duplicate',{step:+i})},
  discard(){confirmation('Mettre à la corbeille ?',`${safe(displayName(data.asset))} sera retiré de la file. Tu pourras le restaurer sans relancer le calcul.`,'remove','Mettre à la corbeille')},
  remove(){selection.delete(data.asset.slug);confirmAction('trash',{trashed:true})},

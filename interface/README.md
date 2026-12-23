@@ -2,7 +2,7 @@
 
 `demo.html`, à ouvrir directement dans un navigateur récent, montre toute l’interface avec des données simulées : rien n’y est lancé ni modifié. Le menu **Démo**, en bas à droite, saute d’une situation à l’autre.
 
-`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : variantes, imports, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 4 à 6. Les parties ci-dessous décrivent la démo complète.
+`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : variantes, imports, validation automatique des vues et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 4 à 6. Les parties ci-dessous décrivent la démo complète.
 
 ## Les trois écrans
 
@@ -18,6 +18,8 @@
 4. Les étapes 2 à 4 s’enchaînent si leur **Auto** est actif. Le réactiver après coup ne lance rien.
 
 Les menus `⋯` des étapes 01 et 02 permettent d’**importer un héros** (une image déjà détourée garde sa transparence) ou **un GLB brut**. Le fichier est vérifié et montré avant de remplacer quoi que ce soit.
+
+**Dupliquer depuis une étape**, dans le menu `⋯` de l’objet ou d’une carte, crée une copie indépendante avec les résultats d’avant cette étape. Elle attend que tu la démarres, et l’original continue.
 
 **Modifier et recommencer** prépare les nouveaux réglages, liste ce qui sera archivé et ne change rien avant confirmation.
 

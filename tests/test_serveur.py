@@ -26,6 +26,7 @@ import jobs
 import projects
 import server
 from state import card, load_json, origin, series
+from steps import pick_views, trellis
 
 PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 # La vraie pipeline, avec de fausses étapes : quatre images par série (Flow oublie la 3), puis chaque question à son tour.
@@ -630,6 +631,39 @@ class Serveur(unittest.TestCase):
         self.assertIn("Affine", (coffre / "rebuild" / "reprise.md").read_text())
         self.assertEqual((card(coffre)["version"], card(epee)["version"]), (2, 1))
         self.assertEqual(self.state(epee)[0], "running")
+
+    def test_dupliquer(self):
+        """La copie a ses propres fichiers, ne lance rien, et l'original continue de calculer."""
+        [coffre] = self.ready("Coffre")
+        (coffre / "vite").touch()
+        self.compute(coffre)
+        self.wait(lambda: self.question(coffre) == "front")
+        key = trellis._key(coffre)
+        self.assertIn("terminées", self.order("duplicate", coffre, step=3)["error"])
+        views_copy = projects.find(self.order("duplicate", coffre, step=2)["asset"])
+        self.assertEqual((self.state(views_copy), self.data()["asset"]["name"], views_copy.name in server.queue.jobs), (("ready", None), "Coffre · copie", False))
+        self.assertEqual([(views_copy / name).exists() for name in ("hero_cut.png", "trellis", "drive.json", "views")], [True, True, False, False])
+        self.assertNotIn("CLAY_SIZE", card(views_copy)["used"])
+
+        self.order("front", coffre, view="front")
+        self.wait(lambda: self.question(coffre) == "views")
+        self.order("views", coffre, keep=dict.fromkeys(pick_views.VIEWS, 0), redo=[])
+        self.wait(lambda: self.state(coffre)[0] == "done")
+        before = {path: path.read_bytes() for path in coffre.rglob("*") if path.is_file()}
+        copy = projects.find(self.order("duplicate", coffre, step=3)["asset"])
+        self.assertEqual((self.state(copy)[0], (copy / "rebuild").exists()), ("ready", False))
+        self.order("settings", copy, changes={"agent": "Claude", "agentModel": "claude-opus-5-6"})
+        self.order("start", copy, step=3)
+        self.wait(lambda: self.state(copy)[0] == "done")
+        shutil.rmtree(copy / "views")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertEqual((card(coffre)["used"]["AGENT"], card(copy)["used"]["AGENT"]), ("codex", "claude"))
+
+        raw_copy = projects.find(self.order("duplicate", coffre, step=1)["asset"])
+        self.assertNotIn(trellis._key(raw_copy), (key, trellis._key(coffre)))
+        with patch.object(projects.shutil, "disk_usage", lambda _: unittest.mock.Mock(free=0)):
+            self.assertIn("place", self.order("duplicate", coffre, step=0)["error"])
+        self.assertEqual(len(projects.assets_in(projects.roots()[self.project])), 4)
 
     def test_auto(self):
         """Une étape sans Auto attend, même coupé pendant celle d'avant. Le réactiver ne lance rien, et l'étape demandée part toujours."""

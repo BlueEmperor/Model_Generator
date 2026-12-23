@@ -365,6 +365,19 @@ class Interface(unittest.TestCase):
         self.assertEqual((self.state(), page.evaluate("data.asset.series.length")), (["waiting", 2], 2))
         self.assertEqual(self.errors, [])
 
+    def test_dupliquer(self):
+        page = self.page
+        self.open("rebuild")
+        page.click("h1 ~ [data-a^=manage]")
+        page.click("dialog [data-a=duplicate]")
+        page.click("dialog [data-a=copyStep-3]")
+        self.assertEqual(page.evaluate("data.assets.map(a => [a.name, runStatus(a), liveStep(a)])"), [["Robot guerrier", "running", 3], ["Robot guerrier · copie", "ready", 3]])
+        self.open("raw")
+        page.click("h1 ~ [data-a^=manage]")
+        page.click("dialog [data-a=duplicate]")
+        self.assertEqual(page.locator("dialog [data-a^=copyStep]:enabled").count(), 2)
+        self.assertEqual(self.errors, [])
+
     def test_suivi(self):
         """Le badge compte ce qui demande une intervention ; la file se réordonne et se vide sans perdre d'objet."""
         page = self.page

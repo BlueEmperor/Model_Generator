@@ -9,6 +9,7 @@ import io
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 import unicodedata
@@ -23,6 +24,7 @@ from state import card, file_name, load_json, save_json
 
 FORMAT = 1  # à augmenter quand un ancien programme ne saurait plus lire un projet
 REFERENCE_TYPES = {"PNG": "png", "JPEG": "jpg", "MPO": "jpg", "WEBP": "webp"}  # MPO : photo de téléphone, un JPEG qui en contient un second
+MARGIN = 1_000_000_000  # octets à laisser libres après une copie
 writing = threading.RLock()  # les fiches sont relues puis réécrites : un seul fil à la fois
 
 
@@ -201,6 +203,28 @@ def new_card(title: str, **known) -> dict:
         "format": FORMAT, "title": title, "description": "", "references": [], "folder": "", "parent": None,
         "created": time.time(), "run": 0, "version": 1, "auto": [False, True, True, True], "settings": {}, "used": {},
     } | known
+
+
+def copy_asset(asset: Path, names: list[str], **changes) -> Path:
+    """Un nouvel objet du même projet, avec ses propres copies de ces fichiers. Il n'a jamais calculé et n'attend rien.
+
+    objet.json est écrit en dernier : coupée en route, la copie n'est pas un objet.
+    """
+    sources = [asset / name for name in names if (asset / name).exists()]
+    needed = sum(path.stat().st_size for source in sources for path in (source, *source.rglob("*")))
+    if shutil.disk_usage(asset).free < needed + MARGIN:
+        raise ValueError("Il n'y a plus assez de place sur ce disque pour copier cet objet.")
+    copy = asset.with_name(new_id(slugify(changes["title"])))
+    copy.mkdir()
+    try:
+        for source in sources:
+            (shutil.copytree if source.is_dir() else shutil.copy2)(source, copy / source.name)
+        kept = {key: value for key, value in card(asset).items() if key not in ("question", "answer", "failed")}
+        save_json(kept | {"created": time.time(), "run": 0, "version": 1} | changes, copy / "objet.json")
+    except OSError:
+        shutil.rmtree(copy, ignore_errors=True)
+        raise
+    return copy
 
 
 def update(asset: Path, **changes) -> None:

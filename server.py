@@ -59,7 +59,7 @@ def act(name: str, content: dict) -> dict:
         # La page montrait peut-être un état dépassé, ou un autre projet.
         if (content.get("project"), content.get("run")) != (projects.project_of(asset), card(asset)["run"]):
             raise ValueError("Cette exécution a changé. Vérifie l'objet, puis recommence.")
-        ASSET_ACTIONS[name](asset, content)
+        return ASSET_ACTIONS[name](asset, content) or {}
     else:
         raise ValueError("Ordre inconnu.")
     return {}
@@ -138,6 +138,19 @@ def _new_version(asset: Path) -> None:
     projects.update(asset, version=card(asset)["version"] + 1, question=None, answer=None, failed=None)
     if (pending(asset) or {}).get("extra"):  # sinon elle passerait avant ce qui vient d'être demandé
         pick.abandon(asset)
+
+
+def _duplicate(asset: Path, content: dict) -> dict:
+    """Une copie indépendante, prête à refaire l'étape `step`. L'original peut continuer à calculer : ses étapes d'avant ne changent plus."""
+    step = content["step"]
+    if step not in range(len(pipeline.STEPS)) or not all(one.done(asset) for steps in pipeline.STEPS[:step] for one in steps):
+        raise ValueError("Les étapes d'avant ne sont pas terminées : rien à dupliquer d'ici.")
+    names = [name for products in pipeline.PRODUCTS[:step] for name in products if name != "drive.json"]  # une autre clé sur Drive au prochain calcul
+    known = {name for steps in pipeline.STEPS[:step] for one in steps for name in settings.USED.get(one.__name__.removeprefix("steps."), [])}
+    used = {name: value for name, value in card(asset)["used"].items() if name in known}
+    copy = projects.copy_asset(asset, ["refs", *names], title=f"{title(asset)} · copie", parent=None, used=used)
+    projects.select(content["project"], copy.name)
+    return {"asset": copy.name}
 
 
 def _restart(asset: Path, content: dict) -> None:
@@ -222,7 +235,7 @@ ASSET_ACTIONS = {
     "edit": lambda asset, content: projects.edit(asset, content["changes"]),
     "settings": lambda asset, content: settings.write(asset, content["changes"]),
     "auto": lambda asset, content: _auto(asset, content["step"], content["enabled"]),
-    "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart,
+    "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart, "duplicate": _duplicate,
     "stop": _stop,
     "hero": _hero, "series": _series, "abandon": _abandon,
     "drive": _drive, "front": _front, "views": _views,

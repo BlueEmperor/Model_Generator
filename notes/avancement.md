@@ -21,6 +21,7 @@
 - **Réglages** : une étape lit toujours les siens avec `setting(asset, "NOM")` (`state.py`), jamais `config.NOM` : chaque objet a sa copie. `reglages.json` garde les réglages de la machine et les dernières valeurs utilisées, retenues au départ de chaque étape (`USED` dans `settings.py`), que reçoivent les nouveaux objets.
 - **Drive** : chaque calcul du brut a une clé unique, dans `drive.json`. Elle change avec le héros, les réglages TRELLIS ou « Recommencer ». Un ancien résultat ne peut donc pas revenir. Les clés abandonnées restent dans `former`, pour le futur nettoyage de Drive.
 - **Migration** : `uv run python -m migrate` montre ce qu'il y a dans `assets/` ; avec un dossier en plus, il copie, compare chaque fichier et ouvre le projet. `assets/` est seulement lu.
+- **Dupliquer** : `projects.copy_asset` crée un objet avec ses propres copies des fichiers demandés. `_duplicate` (`server.py`) y met les résultats des étapes d'avant, sauf `drive.json` : le prochain calcul du brut aura une autre clé sur Drive.
 - « Recommencer » une étape ou changer de héros : `reset` dans `pipeline.py` met les résultats de l'étape et des suivantes dans `archives/reprise_NN/`, sans contacter Drive. Chaque archive contient `reglages.json` : l'agent et les réglages qui avaient servi, quand ils sont connus.
 - Une étape = un fichier `steps/<nom>.py` avec deux fonctions : `done(asset) -> bool` et `run(assets)`.
 - L'état de la pipeline = les fichiers présents dans le dossier de l'objet.
