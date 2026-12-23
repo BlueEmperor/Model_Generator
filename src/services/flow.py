@@ -27,7 +27,7 @@ URL = "https://flow.google.com/"
 CDP = f"http://127.0.0.1:{config.CHROME_PORT}"
 LOGIN_MAX_WAIT_S = 300
 IMAGES_MAX_WAIT_S = 180  # une image arrive environ 25 s après l'envoi, même avec plusieurs sessions en parallèle
-ANSWER_MAX_WAIT_S = 20  # la génération démarre environ 7 s après la réponse
+QUIET_MAX_WAIT_S = 20  # sans nouvelle image ni réponse, les sessions sont relues
 
 PROMPT_BOX = "flow-base-prompt-box"
 PANEL = "flow-agent-panel"
@@ -99,7 +99,7 @@ def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[st
         for reference in references:
             _attach(page, reference.name)
         _send(page, text)
-    for n, image, model in _collect(page, [prompt for prompt, _ in requests], models[1:], imported=len(files)):
+    for n, image, model in _collect(page, [prompt for prompt, _ in requests], models[1:]):
         yield n, image, model, messages[n]
 
 
@@ -273,15 +273,14 @@ def _send(page: Page, message: str) -> None:
     editor.filter(has_text=re.compile(r"\S")).wait_for(state="hidden")  # un message non envoyé suivrait dans la session suivante
 
 
-def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int) -> Iterator[tuple[int, Image.Image, str | None]]:
+def _collect(page: Page, prompts: list[str], fallbacks: list[str]) -> Iterator[tuple[int, Image.Image, str | None]]:
     """Rend chaque image dès qu'elle est prête, reliée à son prompt : elles arrivent dans le désordre."""
     reuse_button = "button:has(mat-icon:text-is('redo'))"  # absent des images importées
     ready = page.locator(f"flow-image-tile:has({reuse_button}) img.image[data-media-id][src]")
     editor = page.locator(f"{PROMPT_BOX} div.ProseMirror").first
-    tiles = page.locator("flow-grid-tile-container")  # images importées, générées, en cours, et refusées faute de quota
     turns = itertools.count()
-    answered: set[int] = set()  # sessions dont la question de quota a reçu une réponse
-    last_answer = time.monotonic()
+    settled: set[int] = set()  # sessions sans question en attente : l'agent s'est tu sans rien demander, ou a reçu sa réponse
+    last_news = time.monotonic()
     seen: set[str] = set()
     found: set[int] = set()
     deadline = time.monotonic() + IMAGES_MAX_WAIT_S
@@ -292,33 +291,44 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
             if media_id in seen:
                 continue
             try:
-                editor.fill("")
+                _clear(editor)
                 tile = page.locator(f"flow-image-tile:has(img[data-media-id='{media_id}'])")
                 tile.locator(reuse_button).first.dispatch_event("click")  # recopie le prompt de l'image dans l'éditeur
                 editor.filter(has_text=re.compile(r"\S")).wait_for(timeout=10_000)
-                closest = prompts[_closest(editor.inner_text(), prompts)]
+                text = editor.inner_text()
+                _clear(editor)  # un texte laissé là revient après un changement de session, à la place du prompt de l'image suivante
+                closest = prompts[_closest(text, prompts)]
                 same = [n for n, prompt in enumerate(prompts) if prompt == closest]
                 n = next((n for n in same if n not in found), same[0])
-                image = None if n in found else _download(page, src)
+                if n in found:  # image en double, ou texte mal lu : relue au prochain passage, jamais écartée
+                    print(f"[FLOW] Image {media_id} à relire : la demande {n + 1} a déjà la sienne")
+                    continue
+                image = _download(page, src)
             except (Error, RuntimeError) as error:
                 print(f"[FLOW] Lecture d'une image à réessayer : {str(error).splitlines()[0]}")
                 continue
             seen.add(media_id)
-            if image:
-                found.add(n)
-                yield n, image, _model(page, tile)
+            found.add(n)
+            last_news = time.monotonic()
+            yield n, image, _model(page, tile)
         if last_pass:
             link.event("Flow", f"{len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}", level="warning")
             return
         page.wait_for_timeout(500)
-        started = tiles.count() - imported >= len(prompts)  # ne prouve pas qu'aucune question ne viendra : une génération refusée a aussi sa tuile
-        if not started and len(answered) == len(prompts) and time.monotonic() > last_answer + ANSWER_MAX_WAIT_S:
-            answered.clear()  # une réponse est restée sans effet, ou le modèle de repli n'a plus de quota non plus
-        if len(answered) < len(prompts):
-            n = _open_session(page, next(turns), len(prompts))
-            if n is not None and n not in answered and _switch_model(page, fallbacks):
-                answered.add(n)
-                last_answer = time.monotonic()
+        if len(settled | found) == len(prompts):
+            if time.monotonic() < last_news + QUIET_MAX_WAIT_S:
+                continue
+            settled.clear()  # une réponse est restée sans effet, ou une question est venue après coup
+        n = _open_session(page, next(turns), len(prompts))
+        if n is not None and n not in settled:
+            _switch_model(page, fallbacks)
+            settled.add(n)
+            last_news = time.monotonic()
+
+
+def _clear(editor: Locator) -> None:
+    editor.fill("")
+    editor.filter(has_text=re.compile(r"\S")).wait_for(state="hidden", timeout=10_000)
 
 
 def _open_session(page: Page, turn: int, count: int) -> int | None:
@@ -339,22 +349,19 @@ def _open_session(page: Page, turn: int, count: int) -> int | None:
     return next((n for n in range(count) if _mark(n + 1, count) in text), None)
 
 
-def _switch_model(page: Page, fallbacks: list[str]) -> bool:
-    """Quota insuffisant : l'agent ne génère rien et propose d'autres modèles. Choisit le premier de `fallbacks`.
-
-    False s'il n'y a pas de question.
-    """
+def _switch_model(page: Page, fallbacks: list[str]) -> None:
+    """Quota insuffisant : l'agent ne génère rien et propose d'autres modèles. Choisit le premier de `fallbacks`, s'il y a une question."""
     options = page.locator("button.option-button:enabled")  # grisés une fois la réponse donnée
     offered = options.all_inner_texts()
     if not offered:
-        return False
+        return
     for model in fallbacks:
         option = options.filter(has_text=re.compile(rf"{re.escape(model)}(\s+instead)?\s*(prompt_suggestion)?\s*$"))  # « Switch to X » ou « Use X instead », puis le texte de l'icône
         if option.count():
             link.event("Flow", f"Quota insuffisant, passage à {model}", level="warning")
             option.first.dispatch_event("click")
             options.first.wait_for(state="hidden")
-            return True
+            return
     choices = ", ".join(text.split("\n")[0] for text in offered)
     raise RuntimeError(f"Flow attend une réponse et aucun modèle de repli n'est proposé ({choices}), voir {page.url}")
 

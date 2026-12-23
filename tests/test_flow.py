@@ -17,6 +17,8 @@ from services import flow
 
 # Ce que `_collect` lit de Flow. Une session de `asking` n'a plus de quota : elle attend le choix d'un autre modèle.
 # `refused` : Flow a d'abord essayé, et laisse une tuile en échec. `late` : les sessions ne sont listées qu'après ce délai, en ms.
+# `slow` : délai avant la première image, en ms ; les autres suivent une à une. Un texte laissé dans l'éditeur (`draft`) revient après un
+# changement de session, à la place du prompt demandé.
 # `writing` : pendant ce délai, l'agent écrit encore ; la question est là, mais un clic se perd.
 PAGE = """
 <flow-base-prompt-box><div class="ProseMirror" contenteditable></div></flow-base-prompt-box>
@@ -24,13 +26,13 @@ PAGE = """
 <script>
 const panel = document.querySelector('flow-agent-panel'), editor = document.querySelector('.ProseMirror')
 const overlay = document.querySelector('.cdk-overlay-container')
-let made = 0
+let made = 0, opened = 0, draft = ''
 function draw({ prompt }, model) {
   const tile = document.createElement('flow-grid-tile-container')
   tile.innerHTML = `<flow-image-tile><img class="image" data-media-id="m${++made}" src="x${made}"><button><mat-icon>redo</mat-icon></button>
     <flow-tile-hover-footer><button>Titre</button></flow-tile-hover-footer></flow-image-tile>`
   const [redo, title] = tile.querySelectorAll('button')
-  redo.onclick = () => (editor.innerText = prompt)
+  redo.onclick = () => { editor.innerText = draft || prompt; draft = '' }
   title.onmouseenter = () => (overlay.innerHTML = `<div class="metadata"><div class="metadata-row">Date : 23 déc.</div><div class="metadata-row">🍌 ${model}</div></div>`)
   title.onmouseleave = () => (overlay.innerHTML = '')
   document.querySelector('main').prepend(tile)
@@ -45,6 +47,8 @@ function list() {
   }
 }
 function open(session) {
+  opened++
+  draft = editor.innerText.trim()
   panel.innerHTML = '<button><mat-icon>forum</mat-icon></button><p></p>'
   panel.querySelector('button').onclick = list
   panel.querySelector('p').innerText = session.message
@@ -55,13 +59,13 @@ function open(session) {
   option.onclick = () => { if (busy()) return (option.disabled = true); session.asking = false; option.remove(); setTimeout(draw, 200, session, 'Nano Banana 2.1') }
   panel.append(option, busy() ? ' stop' : ' arrow_forward')
 }
-function begin([all, refused, late, writing]) {
+function begin([all, refused, late, writing, slow]) {
   const start = performance.now()
   Object.assign(window, { sessions: late ? [] : all, refused, busy: () => performance.now() < start + writing })
   list()
   if (late) setTimeout(() => { sessions = all; list() }, late)
   if (refused) for (const session of all) if (session.asking) document.querySelector('main').append(document.createElement('flow-grid-tile-container'))
-  for (const session of all) if (!session.asking) setTimeout(draw, 100, session, 'Nano Banana 3')
+  all.forEach((session, n) => session.asking || setTimeout(draw, slow + 700 * n, session, 'Nano Banana 3'))
 }
 </script>"""
 
@@ -118,7 +122,7 @@ class Flow(unittest.TestCase):
                     self.assertEqual(tabs(), 0)
             browser.close()
 
-    def collect(self, prompts, asking, refused=False, late=0, writing=0):
+    def collect(self, prompts, asking, refused=False, late=0, writing=0, slow=100):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome")
             page = browser.new_page()
@@ -126,9 +130,10 @@ class Flow(unittest.TestCase):
             page.set_content(PAGE)
             page.evaluate("begin", [[
                 {"prompt": prompt, "message": flow.message(prompt, False, n + 1, len(prompts)), "asking": n in asking} for n, prompt in enumerate(prompts)
-            ], refused, late, writing])
+            ], refused, late, writing, slow])
             with patch.object(flow, "_download", lambda _page, src: src), patch.object(flow, "IMAGES_MAX_WAIT_S", 15), patch("builtins.print"):
-                images = list(flow._collect(page, prompts, ["Nano Banana 2.1"], imported=0))
+                images = list(flow._collect(page, prompts, ["Nano Banana 2.1"]))
+                self.opened = page.evaluate("opened")
             browser.close()
             return images
 
@@ -155,3 +160,14 @@ class Flow(unittest.TestCase):
         """Vu en réel le 2026-12-23 : une réponse donnée avant la fin de son message ne part jamais."""
         images = self.collect(["un phare"] * 2, asking={0, 1}, writing=3000)
         self.assertEqual([model for _, _, model in images], ["Nano Banana 2.1"] * 2)
+
+    def test_prompt_de_l_image_d_avant(self):
+        """Vu en réel le 2026-12-23 : les sessions changent entre deux images, et une sur deux était lue avec le prompt de la précédente."""
+        images = self.collect(["un canon", "un coffre", "un phare", "un cactus"], asking=set())
+        self.assertEqual({(n, src) for n, src, _ in images}, {(n, f"x{n + 1}") for n in range(4)})
+
+    def test_sessions_ouvertes_une_fois(self):
+        """Rien à répondre : les sessions sont lues une fois, puis le client attend les images sans en changer."""
+        images = self.collect(["un phare"] * 4, asking=set(), slow=8000)
+        self.assertEqual(len(images), 4)
+        self.assertEqual(self.opened, 4)
