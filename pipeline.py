@@ -9,6 +9,9 @@ import traceback
 from multiprocessing.connection import Connection
 from pathlib import Path
 
+if __name__ == "__main__":  # pendant les imports, numba avalerait un « Arrêter » ; rien n'est encore à rendre : mourir tout de suite
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
 import config
 import link
 from state import archive_slot, card, hero_ready, save_json
@@ -93,7 +96,7 @@ def _stop_with_server() -> None:
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGINT, signal.default_int_handler)  # « Arrêter » ; ignoré par défaut si le serveur tourne en arrière-plan
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # « Arrêter »
     link.channel = Connection(int(sys.argv[1]))
     threading.Thread(target=_stop_with_server, daemon=True).start()
     try:

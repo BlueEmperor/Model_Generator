@@ -35,6 +35,7 @@ FAKE = '''
 import json, signal, subprocess, sys, time
 from multiprocessing.connection import Connection
 from pathlib import Path
+signal.signal(signal.SIGINT, signal.SIG_DFL)  # comme pipeline.py
 sys.path.insert(0, {root!r})
 import link, pipeline
 from PIL import Image, ImageDraw
@@ -42,7 +43,7 @@ from state import load_json, pending
 from services import flow
 from steps import clay, cutout, grid, heroes, ideas, rebuild, trellis, views
 def refused(*_, **__): raise AssertionError("un test ne lance aucun programme")
-signal.signal(signal.SIGINT, signal.default_int_handler)  # comme pipeline.py : ignoré si les tests tournent en arrière-plan
+signal.signal(signal.SIGINT, signal.default_int_handler)
 subprocess.Popen = refused  # jamais les vrais agy, Flow, Colab ou rclone
 for step in sum(pipeline.STEPS, []):
     if step.__name__ not in ("steps.pick", "steps.clay", "steps.views", "steps.pick_views"):  # celles-ci, avec un faux Blender et un faux Flow
@@ -386,6 +387,16 @@ class Serveur(unittest.TestCase):
                     self.assertEqual(self.data()["queue"], [])
                 job.running = False
                 job.finished.set()
+
+    def test_arret_au_demarrage(self):
+        """Un arrêt pendant les imports de la vraie pipeline n'est jamais perdu."""
+        (self.folder / "config.py").write_text("import time\nprint('import', flush=True)\ntry: time.sleep(30)\nexcept KeyboardInterrupt: time.sleep(30)\n")  # avalé, comme par numba
+        script = f"import runpy, sys; sys.path[:0] = [{str(self.folder)!r}, {str(config.ROOT)!r}]; runpy.run_module('pipeline', run_name='__main__')"
+        process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(process.stdout.close)
+        process.stdout.readline()
+        process.send_signal(signal.SIGINT)
+        self.assertEqual(process.wait(5), -signal.SIGINT)
 
     def test_redemarrage(self):
         """Ni la file, ni les attentes, ni les échecs ne se perdent, et rien ne repart sans l'utilisateur."""
