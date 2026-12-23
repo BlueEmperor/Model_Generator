@@ -4,6 +4,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import webbrowser
@@ -11,7 +12,6 @@ from contextlib import suppress
 from functools import lru_cache
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from shutil import copyfileobj
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from PIL import Image
@@ -59,6 +59,8 @@ def act(name: str, content: dict) -> dict:
         # La page montrait peut-être un état dépassé, ou un autre projet.
         if (content.get("project"), content.get("run")) != (projects.project_of(asset), card(asset)["run"]):
             raise ValueError("Cette exécution a changé. Vérifie l'objet, puis recommence.")
+        if card(asset).get("group") and name not in GROUP_ACTIONS:
+            raise ValueError("C'est un groupe de variantes : choisis l'une d'elles.")
         return ASSET_ACTIONS[name](asset, content) or {}
     else:
         raise ValueError("Ordre inconnu.")
@@ -153,6 +155,49 @@ def _duplicate(asset: Path, content: dict) -> dict:
     return {"asset": copy.name}
 
 
+def _variants(asset: Path, content: dict) -> dict:
+    """Un objet indépendant par image choisie, réunis dans un groupe qui garde la galerie. Un objet qui a déjà un héros en devient une, intact."""
+    choices, found = content["choices"], media(asset)
+    if not choices or not all(f"p{choice['number']}" in found for choice in choices):
+        raise ValueError("Cette proposition n'existe pas.")
+    if not card(asset).get("group") and pending(asset) and (queue.running(asset.name) or asset.name in queue.waiting()):
+        raise ValueError("Une série est en cours. Crée les variantes quand elle sera finie, ou arrête-la.")
+    group, made = asset if card(asset).get("group") else projects.group_of(asset), []
+    try:
+        for choice in choices:
+            made.append(projects.copy_asset(
+                asset, ["refs", "ideas.json", "images.json"], lambda copy: pick.take(asset, choice["number"], copy),
+                title=projects.title_from(choice["name"]), group=False, parent=None, used={},
+            ))
+            _take_request(made[-1])
+        if not group and hero_ready(asset):
+            group = projects.copy_asset(
+                asset, ["refs", "ideas.json", "images.json", "proposals", "request.json"], pick.forget,
+                title=title(asset), group=True, used={},
+            )
+    except (OSError, ValueError, KeyError):  # tout ou rien
+        for copy in made:
+            shutil.rmtree(copy, ignore_errors=True)
+        raise
+    if not group:
+        group = asset
+        projects.update(asset, group=True, run=card(asset)["run"] + 1, question=None, failed=None)
+    elif not projects.group_of(asset) and asset != group:
+        projects.update(asset, parent=group.name)
+    for copy in made:
+        projects.update(copy, parent=group.name)
+        if content["enqueue"]:
+            queue.add(copy)
+    projects.select(content["project"], group.name)
+    return {"asset": group.name}
+
+
+def _take_request(asset: Path) -> None:
+    """La description et les références du héros deviennent celles de l'objet."""
+    if (asked := origin(asset))["subject"]:  # None : une série d'avant, qui ne l'a pas gardée
+        projects.update(asset, description=asked["subject"], references=asked["references"])
+
+
 def _restart(asset: Path, content: dict) -> None:
     if content["pass"] not in [int(path.name) for path in check.passes(asset)]:
         raise ValueError("Cette passe n'existe pas.")
@@ -167,8 +212,7 @@ def _hero(asset: Path, content: dict) -> None:
         raise ValueError("Cette proposition n'existe pas.")
     _forget_hero(asset)
     pick.keep(asset, content["number"])
-    if (asked := origin(asset))["subject"]:  # None : une série d'avant, qui ne l'a pas gardée
-        projects.update(asset, description=asked["subject"], references=asked["references"])
+    _take_request(asset)
     queue.add(asset, first=True)
 
 
@@ -235,13 +279,16 @@ ASSET_ACTIONS = {
     "edit": lambda asset, content: projects.edit(asset, content["changes"]),
     "settings": lambda asset, content: settings.write(asset, content["changes"]),
     "auto": lambda asset, content: _auto(asset, content["step"], content["enabled"]),
-    "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart, "duplicate": _duplicate,
+    "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart, "duplicate": _duplicate, "variants": _variants,
     "stop": _stop,
     "hero": _hero, "series": _series, "abandon": _abandon,
     "drive": _drive, "front": _front, "views": _views,
     "move": lambda asset, content: queue.move(asset, content["before"]),
     "dequeue": lambda asset, _content: queue.remove(asset),
 }
+
+
+GROUP_ACTIONS = {"edit", "settings", "resume", "stop", "series", "abandon", "variants", "move", "dequeue"}
 
 
 def _auto(asset: Path, step: int, enabled: bool) -> None:
@@ -336,7 +383,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(path.stat().st_size))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            copyfileobj(file, self.wfile)
+            shutil.copyfileobj(file, self.wfile)
 
     def log_message(self, *args):  # la page interroge le serveur chaque seconde
         pass

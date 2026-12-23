@@ -319,11 +319,34 @@ class Interface(unittest.TestCase):
         self.answer("pick-1", "pick-3", "pick-4", "keep")
         page.locator("dialog [name=title]").first.fill("Tour <b>dorée</b>")
         page.click("dialog .primary")
-        self.assertEqual(page.evaluate("data.assets.map(a => [a.group, a.run.hero, runStatus(a)])[0][0]"), True)
+        self.assertEqual(page.evaluate("[data.assets[0].group, data.assets[0].steps.length, runStatus(data.assets[0])]"), [True, 1, "done"])
         self.assertEqual(page.evaluate("data.assets.slice(1).map(a => [a.run.hero, runStatus(a), liveStep(a)])"), [[1, "ready", 0], [3, "ready", 0], [4, "ready", 0]])
         self.assertIn("Tour <b>dorée</b>", page.inner_text(".library"))
         page.evaluate("command('settings', { changes: { count: 1 } }, data.assets[1]); command('trash', { trashed: true }, data.assets[2])")
         self.assertEqual(page.evaluate("[data.assets[3].settings.count, library().length]"), [8, 3])
+
+        # Un objet qui a déjà un héros : une variante de plus, ou un remplacement confirmé.
+        page.clock.install()
+        self.open("done")
+        page.click("[data-a=gallery] >> nth=0")
+        page.click("dialog [data-a=pick-5]")
+        page.click("dialog [data-a=replaceAsk]")
+        self.assertIn("Reconstruction", page.inner_text(".affected"))
+        page.click("dialog [data-a=gallery]")
+        page.click("dialog [data-a=keep]")
+        page.click("dialog .primary")
+        self.assertEqual(page.evaluate("data.assets.map(a => [a.group, a.run.hero, runStatus(a)])"), [[False, 2, "done"], [True, None, "done"], [False, 5, "ready"]])
+
+        # Le groupe dessine une série de plus, sans carte de calcul en dehors de ce moment.
+        self.assertEqual(page.locator("main .stage").count(), 0)
+        page.click("main [data-a=gallery]")
+        page.click("dialog [data-a=series]")
+        page.click("dialog .primary")
+        self.assertEqual(page.locator("main .stage").count(), 1)
+        page.evaluate("location.hash = 'suivi'")
+        self.assertIn("Robot guerrier", page.inner_text(".workGroup.running"))
+        page.clock.run_for(1600)
+        self.assertEqual(page.evaluate("[data.asset.heroes.length, runStatus()]"), [16, "done"])
         self.assertEqual(self.errors, [])
 
     def test_series(self):

@@ -13,6 +13,7 @@ import shutil
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -185,7 +186,7 @@ def project_of(asset: Path) -> str:
 
 def create_assets(root: Path, wanted: list[dict], values: dict) -> list[Path]:
     """Un brouillon par {"name", "references"}, avec les réglages `values`. Rien n'est écrit si une image est refusée."""
-    ready = [(_title(one["name"]), [_image(reference) for reference in one.get("references", [])]) for one in wanted]
+    ready = [(title_from(one["name"]), [_image(reference) for reference in one.get("references", [])]) for one in wanted]
     if not ready:
         raise ValueError("Aucun objet à créer.")
     return [_create_asset(root, title, references, values) for title, references in ready]
@@ -200,15 +201,24 @@ def _create_asset(root: Path, title: str, references: list[tuple[str, bytes, str
 
 def new_card(title: str, **known) -> dict:
     return {
-        "format": FORMAT, "title": title, "description": "", "references": [], "folder": "", "parent": None,
+        "format": FORMAT, "title": title, "description": "", "references": [], "folder": "", "parent": None, "group": False,
         "created": time.time(), "run": 0, "version": 1, "auto": [False, True, True, True], "settings": {}, "used": {},
     } | known
 
 
-def copy_asset(asset: Path, names: list[str], **changes) -> Path:
+def group_of(asset: Path) -> Path | None:
+    """Le groupe de cette variante. None s'il a disparu : elle reste un objet comme un autre."""
+    parent = card(asset).get("parent")
+    try:
+        return asset.with_name(parent) if parent and card(asset.with_name(parent)).get("group") else None
+    except (ValueError, OSError):  # fiche abîmée, signalée sur le groupe lui-même
+        return None
+
+
+def copy_asset(asset: Path, names: list[str], fill: Callable[[Path], None] = lambda copy: None, **changes) -> Path:
     """Un nouvel objet du même projet, avec ses propres copies de ces fichiers. Il n'a jamais calculé et n'attend rien.
 
-    objet.json est écrit en dernier : coupée en route, la copie n'est pas un objet.
+    `fill` ajoute le reste. objet.json est écrit en dernier : coupée en route, la copie n'est pas un objet.
     """
     sources = [asset / name for name in names if (asset / name).exists()]
     needed = sum(path.stat().st_size for source in sources for path in (source, *source.rglob("*")))
@@ -219,9 +229,10 @@ def copy_asset(asset: Path, names: list[str], **changes) -> Path:
     try:
         for source in sources:
             (shutil.copytree if source.is_dir() else shutil.copy2)(source, copy / source.name)
+        fill(copy)
         kept = {key: value for key, value in card(asset).items() if key not in ("question", "answer", "failed")}
         save_json(kept | {"created": time.time(), "run": 0, "version": 1} | changes, copy / "objet.json")
-    except OSError:
+    except (OSError, ValueError):
         shutil.rmtree(copy, ignore_errors=True)
         raise
     return copy
@@ -238,7 +249,7 @@ def edit(asset: Path, changes: dict) -> None:
         raise ValueError(f"Champ inconnu : {', '.join(unknown)}.")
     new = {}
     if "name" in changes:
-        new["title"] = _title(changes["name"])
+        new["title"] = title_from(changes["name"])
     if "folder" in changes:
         new["folder"] = _line(changes["folder"])
     if "description" in changes:
@@ -297,7 +308,7 @@ def new_id(base: str) -> str:
     return f"{base[:40].strip('_') or 'objet'}-{secrets.token_hex(3)}"
 
 
-def _title(value: str) -> str:
+def title_from(value: str) -> str:
     if not (title := _line(value)):
         raise ValueError("Il faut un titre.")
     return title

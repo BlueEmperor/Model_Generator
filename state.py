@@ -10,9 +10,9 @@ import config
 
 
 def hero_ready(asset: Path) -> bool:
-    """Héros choisi, ou déposé à la main (pas de request.json) : plus rien à inventer, dessiner ou choisir."""
+    """Héros choisi, ou déposé à la main (pas de request.json) : plus rien à inventer, dessiner ou choisir. Un groupe n'en a jamais besoin."""
     by_hand = not (asset / "request.json").is_file() and (asset / "hero_cut.png").is_file()
-    return (asset / "hero.png").is_file() or by_hand
+    return (asset / "hero.png").is_file() or by_hand or card(asset).get("group", False)
 
 
 def series(asset: Path) -> list[dict]:

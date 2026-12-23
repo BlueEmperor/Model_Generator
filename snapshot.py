@@ -69,10 +69,13 @@ def _project(id: str, root: Path, present: bool) -> dict:
 def _line(asset: Path, project: str, queue) -> dict:
     """Ce que la bibliothèque et Suivi montrent d'un objet."""
     about, chosen = card(asset), load_json(asset / "request.json").get("chosen")
+    group = projects.group_of(asset)
+    if about.get("group"):
+        chosen = next((int(path.stem) for path in sorted((asset / "proposals").glob("[0-9]*.png"))), None)
     thumb = f"p{chosen}" if chosen and (asset / "proposals" / f"{chosen:02d}.png").is_file() else "hero" if _hero(asset) else None
     return {
-        "slug": asset.name, "name": title(asset), "project": project, "folder": about["folder"], "parent": about["parent"],
-        "group": False, "trashed": False, "thumb": thumb, "missing": [], "media": _addresses(asset, [thumb] if thumb else []),
+        "slug": asset.name, "name": title(asset), "project": project, "folder": about["folder"], "parent": group and group.name,
+        "group": about.get("group", False), "trashed": False, "thumb": thumb, "missing": [], "media": _addresses(asset, [thumb] if thumb else []),
         "version": about["version"], "auto": about["auto"], "run": {"id": about["run"], "pass": len(check.passes(asset))},
         "steps": _steps(asset, queue),
     }
@@ -167,7 +170,7 @@ def live(asset: Path, queue) -> tuple[int | None, str]:
     for name, status in (("failed", "error"), ("question", "waiting")):
         if (about.get(name) or {}).get("step") == number:  # sinon ses fichiers ont été changés à la main depuis
             return number, status
-    if (asset / STARTED[number]).exists():
+    if about["run"] and (asset / STARTED[number]).exists():  # une variante ou une copie a ses fichiers sans avoir jamais calculé
         return number, "stopped"
     return number, "ready" if number or hero_ready(asset) or about["description"] else "draft"
 
@@ -178,7 +181,8 @@ def _steps(asset: Path, queue) -> list[dict]:
     current, status = live(asset, queue)
     if status == "waiting" and not question:
         status = "running"
-    for number, ((name, tasks), modules) in enumerate(zip(STEPS, pipeline.STEPS)):
+    for number, ((name, tasks), modules) in enumerate(zip(STEPS, pipeline.steps_of(asset))):
+        tasks = tasks[:2] if card(asset).get("group") else tasks
         finished = len(list(takewhile(lambda module: module.done(asset), modules)))
         step = {"name": name, "tasks": tasks, "time": "", "summary": _summary(number, asset, passes)}
         if finished == len(modules):

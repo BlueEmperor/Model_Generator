@@ -61,7 +61,7 @@ function mainAction(i){
 }
 function info(i){
  const a=data.asset,s=a.steps[i]
- if(!i&&a.run.extra&&s.status==='running')return '<p>Ton héros ne change pas. Après cette série, la suite attendra que tu la relances.</p>'
+ if(!i&&a.run.extra&&s.status==='running')return `<p>${a.group?'Les nouvelles images rejoindront la galerie.':'Ton héros ne change pas. Après cette série, la suite attendra que tu la relances.'}</p>`
  switch(s.status){
  case 'waiting':return `<p class="notice">${QUESTIONS[s.question].text}</p>`
  case 'blocked':{
@@ -86,7 +86,7 @@ function stepCard(i){
  const brief=st==='done'?(i===3&&!a.run.pass?NO_PASS:s.summary):['blocked','draft','ready'].includes(st)?summary(i):st==='stopped'?'Calcul interrompu':st==='error'?'Interrompue par une erreur':operation(a)
  const auto=i?toggle('auto-'+i,'Auto',a.auto[i],'Démarrage automatique · '+s.name):''
  const preview=i===3&&open?'':strip(i)
- const more=st!=='stopping'&&(i<2||locked||['error','stopped'].includes(st))?btn('stepMenu-'+i,'More','','mini','Actions · '+s.name):'<span class="mini space"></span>'
+ const more=!a.group&&st!=='stopping'&&(i<2||locked||['error','stopped'].includes(st))?btn('stepMenu-'+i,'More','','mini','Actions · '+s.name):'<span class="mini space"></span>'
  const title=`<span class="tile s${i}">${ic(STEP_UI[i].icon,21)}</span><span class="caption"><b><small>${pad(i+1)}</small>${safe(s.name)}</b><span>${safe(brief)}</span></span>`
  const badge=live?`<span class="pill ${safe(st)}">${statusIcon(st)}${STATUS[st].label}</span>`:''
  const head=`<div class="head">${btn('expand-'+i,'',title,'stepTitle','',`aria-expanded="${open}"`)}${preview}${badge}${auto}${more}${btn('expand-'+i,open?'ChevronUp':'ChevronDown','','mini',open?'Replier':'Déplier',`aria-expanded="${open}"`)}</div>`

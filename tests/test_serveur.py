@@ -25,6 +25,7 @@ import config
 import jobs
 import projects
 import server
+import settings
 from state import card, load_json, origin, series
 from steps import pick_views, trellis
 
@@ -665,6 +666,71 @@ class Serveur(unittest.TestCase):
             self.assertIn("place", self.order("duplicate", coffre, step=0)["error"])
         self.assertEqual(len(projects.assets_in(projects.roots()[self.project])), 4)
 
+    def test_variantes(self):
+        """Trois images de deux séries font trois objets indépendants, dans un groupe qui garde la galerie. Rien ne part tout seul."""
+        [coffre] = self.create("Coffre")
+        self.order("settings", coffre, changes={"count": 2, "faces": 5000})
+        self.order("start", coffre, step=0)
+        self.wait(lambda: self.question(coffre) == "hero")
+        self.order("series", coffre, description="une malle", mode="direct", model="Nano Banana 3", count=4, references=[{"name": "ref.png", "url": PIXEL}])
+        self.wait(lambda: self.question(coffre) == "hero")
+        root = projects.roots()[self.project]
+
+        def variants(asset, *numbers, enqueue=False):
+            return self.order("variants", asset, choices=[{"number": n, "name": f"Variante {n}"} for n in numbers], enqueue=enqueue)
+        self.assertIn("existe pas", variants(coffre, 1, 5)["error"])  # oubliée par Flow
+        real_take = server.pick.take
+
+        def take(source, number, copy):
+            real_take(source, number, copy)
+            if number == 2:
+                raise OSError("disque plein")
+        with patch.object(server.pick, "take", take):
+            self.assertIn("disque plein", variants(coffre, 1, 2)["error"])
+        self.assertEqual(([a.name for a in (root / "objets").iterdir()], card(coffre)["group"]), ([coffre.name], False))  # tout ou rien
+        self.assertEqual(variants(coffre, 1, 3, 6), {"asset": coffre.name})
+        group, *children = projects.assets_in(root)
+        one, three, six = children
+        lines = self.data()["assets"]
+        self.assertEqual([(a["group"], a["parent"], a["thumb"], [s["status"] for s in a["steps"]][0]) for a in lines], [(True, None, "p1", "done"), *((False, coffre.name, p, "ready") for p in ("p1", "p3", "p6"))])
+        self.assertEqual([card(a)["description"] for a in children], ["un objet, Coffre", "une malle", "une malle"])
+        self.assertEqual([len(card(a)["references"]) for a in children], [0, 1, 1])
+        self.assertEqual([[h["name"] for h in self.shown(a)["heroes"]] for a in children], [["Idée <b>1</b>"], ["Essai 1"], ["Essai 4"]])
+        self.assertEqual((settings.of(six)["faces"], self.data()["queue"]), (5000, []))
+        self.assertFalse({a.name for a in children} & server.queue.jobs.keys())  # rien ne part tout seul
+        self.assertIn("groupe", self.order("hero", group, number=1)["error"])
+
+        # Lancées séparément. En supprimer une, changer l'autre ou perdre le groupe ne casse rien.
+        self.order("start", three, step=0)
+        self.wait(lambda: self.question(three) == "drive")
+        self.assertEqual([self.state(a)[0] for a in (one, six)], ["ready", "ready"])
+        shutil.rmtree(one)
+        self.order("settings", six, changes={"faces": 9000})
+        self.assertEqual((settings.of(three)["faces"], self.state(three)[0]), (5000, "waiting"))
+
+        # Le groupe demande une série pendant que ses variantes calculent.
+        self.order("series", group, description="un coffret", mode="ideas", model="Nano Banana 3", count=2, references=[])
+        self.wait(lambda: len(self.shown(group)["heroes"]) == 7 and self.state(group)[0] == "done")
+        self.assertEqual((self.question(three), [s["name"] for s in self.shown(group)["steps"]]), ("drive", ["Héros 2D"]))
+        self.assertEqual(variants(group, 7, enqueue=True), {"asset": group.name})
+        seven = projects.assets_in(root)[-1]
+        self.wait(lambda: self.state(seven) == ("queued", "Colab occupé par « Variante 3 »"))
+        self.order("dequeue", seven)
+
+        # Un objet qui a déjà un héros reste intact, même en plein calcul : il rejoint le groupe créé autour de lui.
+        [epee] = self.create("Épée")
+        self.order("settings", epee, changes={"count": 4})
+        self.order("start", epee, step=0)
+        self.wait(lambda: self.question(epee) == "hero")
+        self.order("stop", three)
+        self.order("hero", epee, number=2)
+        self.wait(lambda: self.question(epee) == "drive")
+        around = projects.find(variants(epee, 4)["asset"])
+        self.assertEqual((self.question(epee), projects.group_of(epee), len(self.shown(around)["heroes"]), self.shown(around)["run"]["hero"]), ("drive", around, 3, None))
+        self.assertEqual(variants(epee, 2), {"asset": around.name})  # pas un second groupe
+        shutil.rmtree(around)
+        self.assertEqual({(a["name"], a["parent"]) for a in self.data()["assets"][-3:]}, {("Épée", None), ("Variante 4", None), ("Variante 2", None)})
+
     def test_auto(self):
         """Une étape sans Auto attend, même coupé pendant celle d'avant. Le réactiver ne lance rien, et l'étape demandée part toujours."""
         [asset] = self.create("Coffre")
@@ -890,7 +956,8 @@ class Serveur(unittest.TestCase):
             expect(page.locator("dialog")).to_contain_text("Idée <b>4</b>")  # affiché tel quel
             page.click("dialog [data-a=pick-1]")
             page.click("dialog [data-a=pick-4]")
-            self.assertEqual(page.evaluate("[...panels().selected]"), [4])  # un seul, sans variantes
+            expect(page.locator("dialog [data-a=keep]")).to_contain_text("Créer 2 variantes")
+            page.click("dialog [data-a=pick-1]")
             page.click("dialog [data-a=keep]")
             page.evaluate("location.hash = 'pipeline'")
             pill("Prête")
@@ -949,7 +1016,7 @@ class Serveur(unittest.TestCase):
             self.assertTrue(page.evaluate("$('.limits').open"))  # redessiner ne la referme pas
             page.click("[data-a=gallery] >> nth=0")
             page.click("dialog [data-a=pick-2]")
-            page.click("dialog [data-a=keep]")
+            page.click("dialog [data-a=replaceAsk]")
             self.assertIn("Reconstruction", page.inner_text(".affected"))
             page.click("dialog [data-a=replace]")
             pill("Prête")

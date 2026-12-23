@@ -58,7 +58,7 @@ const EXAMPLE = {
   project: 'forge', // id du projet propriétaire
   folder: '', // nom du dossier facultatif
   parent: null, // slug du groupe de variantes, ou null
-  group: false, // parent de galerie, sans calcul
+  group: false, // parent de galerie : seulement l’étape 01, avec ses deux premières tâches
   trashed: false, // masqué de la bibliothèque
   thumb: 'p2', // clé de miniature locale, null si absente
   missing: [], // clés des images indisponibles pour cet objet

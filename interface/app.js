@@ -221,7 +221,7 @@ const project=(id=data.project)=>data.projects.find(p=>p.id===id)
 const library=()=>data.assets.filter(a=>a.project===data.project&&!a.trashed)
 const liveStep=(a=data.asset)=>a.steps.findIndex(s=>s.status!=='done')
 const runStatus=(a=data.asset)=>a.steps[liveStep(a)]?.status??'done'
-const interventions=()=>data.assets.filter(a=>!a.group&&!a.trashed&&['waiting','error'].includes(runStatus(a)))
+const interventions=()=>data.assets.filter(a=>!a.trashed&&['waiting','error'].includes(runStatus(a)))
 const has=(id,a=data.asset)=>!!id&&!a?.missing.includes(id)&&(DEMO||(id==='hero'?a.thumb:id) in a.media)
 const imageURL=(id,a=data.asset)=>a?.media[id]??`media/${id}.webp`
 function pic(id,alt='',a=data.asset){

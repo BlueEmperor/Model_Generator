@@ -60,21 +60,26 @@ def reset(asset: Path, first: int, also: tuple[str, ...] = ()) -> None:
         save_json(card(asset).get("used", {}), archive / "reglages.json")  # avec quoi ces résultats ont été faits
 
 
+def steps_of(asset: Path) -> list[list]:
+    """Un groupe de variantes ne fait que des images."""
+    return [[ideas, heroes]] if card(asset).get("group") else STEPS
+
+
 def current(asset: Path) -> int | None:
     """L'étape de la page à faire maintenant ; None si l'objet est terminé."""
-    return next((n for n, steps in enumerate(STEPS) if not all(step.done(asset) for step in steps)), None)
+    return next((n for n, steps in enumerate(steps_of(asset)) if not all(step.done(asset) for step in steps)), None)
 
 
 def tool(asset: Path) -> str | None:
     """L'outil qu'il faut à l'objet maintenant ; None s'il est terminé."""
-    return next((TOOLS[step] for steps in STEPS for step in steps if not step.done(asset)), None)
+    return next((TOOLS[step] for steps in steps_of(asset) for step in steps if not step.done(asset)), None)
 
 
 def run(asset: Path) -> None:
     """Tant que le même outil sert, ou jusqu'à une étape de la page dont Auto est coupé. link.Waiting : jusqu'à une question."""
     number, mine = current(asset), tool(asset)
     while number is not None:
-        for step in STEPS[number]:
+        for step in steps_of(asset)[number]:
             if not step.done(asset):
                 if TOOLS[step] != mine:
                     return link.relay() if tool(asset) != mine else None  # sinon l'étape d'avant n'a pas abouti, et elle a dit pourquoi

@@ -38,7 +38,7 @@ async function visit(id){
  requestAnimationFrame(()=>$('.live .head button')?.focus())
 }
 function displayName(a){
- return data.assets.some(b=>!b.trashed&&b!==a&&a.project===b.project&&a.name===b.name)?`${a.name} · ${a.slug}`:a.name
+ return data.assets.some(b=>!b.trashed&&b!==a&&a.project===b.project&&a.group===b.group&&a.name===b.name)?`${a.name} · ${a.slug}`:a.name
 }
 function thumb(a){
  return `<span class="thumb">${a.thumb?pic(a.thumb,'',a):ic('Box',18)}</span>`
@@ -84,6 +84,7 @@ function sidebar(){
 }
 function groupPage(a){
  return `<div class="track"><div class="crumb">${ic('Component')} Groupe de variantes</div><h1>${safe(a.name)}</h1>
+ ${liveStep(a)<0?'':stepCard(0)}
  <div class="choices">${a.heroes.map(h=>btn('image-'+h.image,'',pic(h.image)+`<span>${safe(h.name)}</span>`)).join('')}</div>
  ${btn('gallery','Plus','Créer des variantes','primary')}<div class="files">${library().filter(b=>b.parent===a.slug).map(b=>objectRow(b)).join('')}</div></div>`
 }
@@ -109,7 +110,7 @@ function workRow(a,key,index,list){
 }
 function workList(key){
  const all=key==='queued'?data.queue.map(findAsset):data.assets
- return all.filter(a=>!a.group&&!a.trashed&&(!filter||a.project===filter)&&(runStatus(a)===key||key==='running'&&runStatus(a)==='stopping'))
+ return all.filter(a=>!(a.group&&key==='done')&&!a.trashed&&(!filter||a.project===filter)&&(runStatus(a)===key||key==='running'&&runStatus(a)==='stopping'))
 }
 function suivi(){
  const picker=listButton('projectFilter','Filtrer par projet',filter,[{value:'',text:'Tous les projets'},...data.projects.map(p=>({value:p.id,text:p.name}))],id=>{filter=id;render()})
@@ -135,7 +136,7 @@ function move(id,delta){
 async function manage(id){
  if(!await selectObject(id))return
  const a=data.asset
- popup(safe(displayName(a)),`<div class="files">${btn('rename','FileText','Renommer ou ranger')}${btn('duplicate','Copy','Dupliquer depuis une étape')}${btn('files','Folder','Fichiers')}${btn('history','History','Historique')}
+ popup(safe(displayName(a)),`<div class="files">${btn('rename','FileText','Renommer ou ranger')}${a.group?'':btn('duplicate','Copy','Dupliquer depuis une étape')+btn('files','Folder','Fichiers')+btn('history','History','Historique')}
  ${btn('discard','Trash','Mettre à la corbeille','danger','',busy(a)?'disabled':'')}</div>${busy(a)?'<p>Arrête d’abord le travail en cours.</p>':''}`)
 }
 const busy=a=>['running','stopping'].includes(runStatus(a))||['login','drive'].includes(a.steps[liveStep(a)]?.question)

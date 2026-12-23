@@ -84,6 +84,12 @@ function sample(name,state,thumb=null,extra={}){
  data.assets.push(a)
  return a
 }
+/** Un groupe ne garde que sa galerie et l’étape qui dessine de nouvelles séries. */
+function becomeGroup(a){
+ a.group=true
+ a.steps=[{...a.steps[0],status:'done',tasks:a.steps[0].tasks.slice(0,2)}]
+ a.run.hero=null
+}
 function goTo(name){
  for(const timer of timers.values())clearTimeout(timer)
  timers.clear()
@@ -104,7 +110,8 @@ function goTo(name){
    sample('Bélier cuirassé','raw','p5',{folder})
    sample('Canon léger','queued',null,{folder:'Accessoires'})
    sample('Coffre','stopped',null,{folder:'Accessoires'})
-   const group=sample('Gardiens','hero','p7',{group:true})
+   const group=sample('Gardiens','hero','p7')
+   becomeGroup(group)
    sample('Golem de forge','views','p7',{parent:group.slug})
    sample('Garde de porcelaine','done','p3',{parent:group.slug})
    sample('Duelliste solaire','queued','p6')
@@ -316,15 +323,16 @@ const replies={
   if(busy(a)||runStatus(a)==='queued')return notify('Cet objet calcule ou attend dans la file.')
   Object.assign(a.settings,{mode,model,count})
   drawing.set(a,{inputs:{description,references,mode,model,count},steps:structuredClone(a.steps)})
-  a.run.extra=!!a.run.hero
-  if(!a.run.hero)Object.assign(a,{description,references})
+  a.run.extra=!!a.run.hero||a.group
+  if(!a.run.extra)Object.assign(a,{description,references})
   draw(a)
  },
  // abandon : oublie une série en plus, arrêtée ou en échec. L’objet reprend où il en était.
  abandon:restore,
  // hero : number identifie l’image, même entre séries.
  hero(a,{number}){drawing.delete(a);retain(a,number);start(a)},
- // variants : choices = [{number,name}], enqueue lance ou laisse prêt au détourage.
+ // variants : choices = [{number,name}], enqueue lance ou laisse prêt au détourage. L’objet devient un groupe ;
+ // s’il a déjà un héros, il reste intact et rejoint un nouveau groupe.
  variants(a,{choices,enqueue}){
   let group=a
   if(a.parent)group=findAsset(a.parent)
@@ -333,10 +341,12 @@ const replies={
     data.assets.push(group)
     a.parent=group.slug
   }
-  group.group=true
+  if(!group.group)becomeGroup(group)
   for(const {name,number} of choices){
    const child=structuredClone(a)
-   Object.assign(child,{slug:'o'+(++serial),parent:group.slug,group:false,name,events:[]})
+   Object.assign(child,{slug:'o'+(++serial),parent:group.slug,group:false,name,events:[],steps:structuredClone(EXAMPLE.steps)})
+   child.heroes=child.heroes.filter(h=>h.number===number)
+   child.series=child.series.filter(s=>s.id===child.heroes[0].series)
    resetFrom(child,0)
    retain(child,number)
    data.assets.push(child)

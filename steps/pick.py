@@ -1,5 +1,6 @@
 """Étape 1c : le choix. La page montre les propositions ; `keep` garde une image (hero.png), `new_series` en redemande."""
 
+import shutil
 from pathlib import Path
 
 from PIL import Image
@@ -23,6 +24,15 @@ def keep(asset: Path, number: int) -> None:
         save_png(image, asset / "hero.png")
 
 
+def take(source: Path, number: int, copy: Path) -> None:
+    """Le début d'une variante : une image de `source` et la demande qui l'a produite, gardée comme héros."""
+    (copy / "proposals").mkdir()
+    shutil.copy2(source / "proposals" / f"{number:02d}.png", copy / "proposals")
+    asked = next(one for one in reversed(_settled(source)) if one["first"] <= number)
+    save_json({"series": [asked]}, copy / "request.json")
+    keep(copy, number)
+
+
 def new_series(asset: Path, subject: str, references: list[dict]) -> None:
     """Demande une série avec les réglages du moment. Un héros déjà choisi le reste, et la suite n'est pas touchée."""
     every, chosen = _settled(asset), load_json(asset / "request.json").get("chosen")
@@ -38,6 +48,11 @@ def new_series(asset: Path, subject: str, references: list[dict]) -> None:
 def abandon(asset: Path) -> None:
     """N'attend plus la série demandée en plus. Les images déjà reçues restent."""
     save_json(load_json(asset / "request.json") | {"series": _settled(asset)}, asset / "request.json")
+
+
+def forget(asset: Path) -> None:
+    """Plus aucun héros choisi : il ne reste que la galerie."""
+    save_json({"series": _settled(asset)}, asset / "request.json")
 
 
 def _settled(asset: Path) -> list[dict]:

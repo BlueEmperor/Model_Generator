@@ -156,13 +156,13 @@ function heroGallery(){
  ${btn('pick-'+h.number,'',`<i class="tick">${chosen.has(h.number)?ic('Check',14):''}</i>${safe(h.name)}`,'pick','',pressed(chosen.has(h.number))+(has(h.image)?'':' disabled'))}</div>`
  const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':seriesTitle(s)}</summary><p>${safe(s.description??'Description non conservée')}${s.references.length?` · ${s.references.length} réf.`:''}</p></details>
  <div class="choices">${a.heroes.filter(h=>h.series===s.id).map(choice).join('')}</div>`).join('')
- const multiple=variants()&&(chosen.size>1||a.group||a.run.hero)
- popup('Choisir le héros',`<p>Agrandis une image ou coche ${variants()?'tes préférées':'ta préférée'}.</p>${body}
- ${byHand()?'':footer(btn('series','Plus','Nouvelle série','border'),btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
+ const multiple=chosen.size>1||a.group||a.run.hero
+ const other=!a.group&&a.run.hero&&chosen.size===1&&!chosen.has(a.run.hero)
+ popup(a.group?'Créer des variantes':'Choisir le héros',`<p>Agrandis une image ou coche tes préférées. Plusieurs images font autant d’objets indépendants.</p>${body}
+ ${byHand()?'':footer(btn('series','Plus','Nouvelle série','border'),other?btn('replaceAsk','RefreshCw','Remplacer le héros','border'):'',btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
 }
 /** Un héros déposé à la main, sans demande : le serveur ne saurait pas le refaire. */
 const byHand=()=>!DEMO&&!!imported(0)
-const variants=()=>!LATER.has('variants')
 function replaceForm(){
  popup('Remplacer le héros ?',`<p>Les propositions restent. L’objet repart du détourage avec la nouvelle image.</p>
  ${consequences(0,false,false)}${footer(btn('gallery','','Retour'),btn('replace','Check','Remplacer','primary'))}`)
@@ -171,7 +171,8 @@ function variantsForm(){
  const a=data.asset,chosen=panels().selected
  const rows=[...chosen].map(n=>{
  const h=a.heroes.find(h=>h.number===n)
- return `<label class="variant">${pic(h.image)}<input required pattern=".*\\S.*" name="title" value="${safe(h.name)}" aria-label="Nom de la variante ${n}"></label>`
+ const direct=a.series.find(s=>s.id===h.series).mode==='direct'
+ return `<label class="variant">${pic(h.image)}<input required pattern=".*\\S.*" name="title" value="${safe(direct?a.name+' · '+h.name:h.name||a.name)}" aria-label="Nom de la variante ${n}"></label>`
  }).join('')
  popup('Nommer les variantes',`<form data-kind="variants"><p>${plural(chosen.size,'calcul possible','calculs possibles')} · Chacune repart du détourage avec les réglages de ${safe(a.name)}.</p>
  ${rows}<p>${safe(summary(1))} · ${safe(summary(3))}</p>
@@ -292,15 +293,14 @@ const generationActions={
  },
  pick(i){
   const {selected}=panels(),added=!selected.delete(+i)
-  if(!variants())selected.clear()
   if(added)selected.add(+i)
   heroGallery()
  },
  keep(){
-  if(!variants())return data.asset.run.hero?replaceForm():generationActions.replace()
   if(panels().selected.size!==1||data.asset.group||data.asset.run.hero)return variantsForm()
   generationActions.replace()
  },
+ replaceAsk:replaceForm,
  async replace(){
   const {selected}=panels(),[number]=selected
   offerNext=true

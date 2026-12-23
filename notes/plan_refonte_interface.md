@@ -288,7 +288,7 @@ Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalit
   - `data.assets` ne contient que des résumés, sauf pour l'objet affiché, dont `live.js` remet le détail dans la liste. Comparer deux objets (lot 5) demandera un second détail au serveur.
   - `autoViews` est refusé comme réglage jusqu'à sa partie du lot 4.
   - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file si son outil est occupé.
-  - `trash`, `duplicate` depuis une passe, `variants`, `importHero` et `importRaw` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
+  - `trash`, `duplicate` depuis une passe, `importHero` et `importRaw` n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
   - Le modèle et le nombre d'images sont figés au premier départ : après un arrêt, la page les montre verrouillés. « Modifier et recommencer » les change.
 - **Déjà fait dans la démo, à brancher seulement** : caméras liées dans le visualiseur, variantes, imports du héros et du GLB, règle du seuil de silhouette.
 - **Images** : la démo prête les rendus du Robot guerrier aux autres objets. Le serveur donne à chaque objet ses propres adresses (`media`), vérifié avec deux objets.

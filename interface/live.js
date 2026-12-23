@@ -3,7 +3,7 @@
 const DEMO = false
 const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, limits: {} }
 // Ce que le serveur ne sait pas encore faire : ces boutons sont cachés. À retirer d'ici, lot par lot.
-const LATER = new Set(['validate', 'variants', 'importHero', 'importRaw', 'sideCopy', 'trash', 'discard'])
+const LATER = new Set(['validate', 'importHero', 'importRaw', 'sideCopy', 'trash', 'discard'])
 
 let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
   loaded = false,
@@ -65,7 +65,8 @@ function announce(next) {
     const status = runStatus(asset)
     if (!before || state(before) === state(asset)) continue
     if (['waiting', 'error'].includes(status)) tell(`${STATUS[status].label} · ${asset.name}`, operation(asset), asset)
-    if (status === 'done') {
+    if (status === 'done' && asset.group) tell('Série prête · ' + asset.name, 'Choisis tes variantes', asset)
+    else if (status === 'done') {
       finished.push(asset.name)
       tell(plural(finished.length, 'objet terminé', 'objets terminés'), finished.join(', '), asset, 'finished')
     }
