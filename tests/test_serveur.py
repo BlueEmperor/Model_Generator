@@ -553,7 +553,7 @@ class Serveur(unittest.TestCase):
         """Chaque série garde sa demande. Demandée en plus d'un héros, elle ne touche ni à lui, ni à la suite, ni à la question posée."""
         [coffre] = self.create("Coffre")
         self.order("settings", coffre, changes={"count": 2})
-        asked = {"description": "une malle", "model": "Nano Banana 2.1", "count": 4, "references": [{"name": "ref.png", "url": PIXEL}]}
+        asked = {"description": "une malle", "mode": "direct", "model": "Nano Banana 2.1", "count": 4, "references": [{"name": "ref.png", "url": PIXEL}]}
         self.assertIn("pas encore", self.order("series", coffre, **asked)["error"])
         self.order("start", coffre, step=0)
         self.wait(lambda: self.question(coffre) == "hero")
@@ -563,6 +563,7 @@ class Serveur(unittest.TestCase):
         shown = self.shown(coffre)
         self.assertEqual([(s["description"], s["model"], s["count"], len(s["references"])) for s in shown["series"]], [("un objet, Coffre", "Nano Banana 3", 2, 0), ("une malle", "Nano Banana 2.1", 4, 1)])
         self.assertEqual([(h["number"], h["series"]) for h in shown["heroes"]], [(1, 1), (2, 1), (3, 2), (4, 2), (6, 2)])
+        self.assertEqual([h["name"] for h in shown["heroes"]][1:], ["Idée <b>2</b>", "Essai 1", "Essai 2", "Essai 4"])
 
         # Le héros de la première série rend sa description à l'objet : c'est elle qui guide les vues.
         (coffre / "vite").touch()
@@ -757,7 +758,7 @@ class Serveur(unittest.TestCase):
             page.press("[name=count]", "Tab")
             page.click("[data-a=auto-1]")
             expect(page.locator("[data-a=auto-1]")).to_have_attribute("aria-checked", "false")
-            for hidden in ("trash", "mode-0", "importHero"):  # pas encore côté serveur
+            for hidden in ("trash", "importHero"):  # pas encore côté serveur
                 self.assertEqual(page.locator(f"[data-a={hidden}]").count(), 0)
             page.click(f"[data-a=select-{epee.name}]")
             expect(page.locator("h1")).to_have_text("Épée")

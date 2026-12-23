@@ -92,12 +92,11 @@ function localRefs(files){
 }
 function descriptionForm(a){
  const direct=a.settings.mode==='direct'
- const modes=['Idées avec Gemini','Prompt direct'].map((m,i)=>btn('mode-'+i,'',m,'','',pressed(!!i===direct))).join('')
- return `<div class="row mode">${modes&&`<div class="segments">${modes}</div>`}
+ return `<div class="row mode">${segments('mode',FIELDS.mode.label,FIELDS.mode.options)}
  <small id="saveStatus" role="status"></small></div>
  <label class="prompt">${direct?'Texte envoyé à Flow':'Description'}<textarea rows="3" name="description" placeholder="Ex. Un coffre en chêne avec des ferrures dorées…">${safe(a.description)}</textarea></label>
  <p id="promptHint" ${a.description.trim()?'hidden':''}>Ajoute une description pour démarrer.</p>
- ${direct?'<p>Chaque proposition est un essai du même texte, sans consigne ajoutée.</p>':''}
+ ${direct?`<p>Chaque proposition est un essai de ce texte. Demandes-y un fond blanc : le détourage et la 3D en ont besoin. ${btn('message','Eye','Voir le message envoyé')}</p>`:''}
  <div class="refEditor">${a.references.map((r,i)=>btn('ref-'+i,'',`<img src="${safe(r.url)}" alt="${safe(r.name)}">`,'',r.name)).join('')}
  <label class="upload">${ic('ImagePlus')} ${a.references.length?plural(a.references.length,'référence','références'):'Ajouter des références'}<input id="refs" multiple type="file" accept="image/png,image/jpeg,image/webp"></label></div>`
 }
@@ -124,15 +123,30 @@ document.addEventListener('input',async({target})=>{
 function heroRibbon(){
  return `<div class="ribbon">${data.asset.heroes.slice(-8).map(h=>btn('image-'+h.image,'',pic(h.image),'',h.name,has(h.image)?'':'disabled')).join('')}</div>`
 }
+/** Le message complet pour ce texte, comme `message` dans services/flow.py. */
+function messageFor(text,references,count,n='1'){
+ const [service,body]=data.envelope.replace('{n}',n).replace('{count}',count).split('\n\n')
+ return service+(references?' Give the attached images as references.':'')+'\n\n'+body.replace('{text}',()=>text)
+}
 function seriesForm(){
- const a=data.asset,fields=()=>['model','count'].map(field).join('')
- revision={settings:{...a.settings},redraw(){$('dialog .inline').innerHTML=fields()}}
+ const a=data.asset,fields=()=>['mode','model','count'].map(field).join('')
+ const label=()=>revision.settings.mode==='direct'?'Texte envoyé à Flow':'Description'
+ revision={settings:{...a.settings},redraw(){
+  $('dialog .inline').innerHTML=fields()
+  $('#seriesText').textContent=label()
+ }}
  popup('Nouvelle série',`<form data-kind="series"><p>Les séries précédentes restent disponibles.${a.run.hero?' Ton héros et la suite ne changent pas.':''}</p>
- <label>Description<textarea name="description" required rows="3">${safe(a.description)}</textarea></label>
+ <label><span id="seriesText">${label()}</span><textarea name="description" required rows="3">${safe(a.description)}</textarea></label>
  <div class="inline settingsGrid">${fields()}</div>
  <label class="upload">${ic('ImagePlus')} Ajouter des références<input type="file" name="images" multiple accept="image/png,image/jpeg,image/webp"></label>
  ${a.references.length?'<label class="check"><input name="inherit" type="checkbox" checked> Conserver les références actuelles</label>':''}
  ${footer(btn('gallery','','Retour'),submit('Demander une série'))}</form>`)
+}
+/** Le modèle demandé, puis ceux de repli que Flow a vraiment utilisés. */
+function seriesTitle({id,mode,count,model}){
+ const others=data.asset.heroes.filter(h=>h.series===id&&h.model&&h.model!==model).map(h=>h.model)
+ const used=[...new Set(others)].map(name=>` · ${others.filter(m=>m===name).length} en ${safe(name)}`).join('')
+ return `${mode==='direct'?'Prompt direct · ':''}${plural(count,'proposition','propositions')} · ${safe(model)}${used}`
 }
 function heroGallery(){
  revision=null
@@ -140,7 +154,7 @@ function heroGallery(){
  const choice=h=>`<div class="proposal">
  ${btn('zoomHero-'+h.number,'',pic(h.image),'','Agrandir · '+h.name,has(h.image)?'':'disabled')}
  ${btn('pick-'+h.number,'',`<i class="tick">${chosen.has(h.number)?ic('Check',14):''}</i>${safe(h.name)}`,'pick','',pressed(chosen.has(h.number))+(has(h.image)?'':' disabled'))}</div>`
- const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':`${s.count} propositions · ${safe(s.model)}`}</summary><p>${safe(s.description??'Description non conservée')}${s.references.length?` · ${s.references.length} réf.`:''}</p></details>
+ const body=a.series.map(s=>`<details class="seriesInfo"><summary>Série ${pad(s.id)} · ${s.file?'Image importée':seriesTitle(s)}</summary><p>${safe(s.description??'Description non conservée')}${s.references.length?` · ${s.references.length} réf.`:''}</p></details>
  <div class="choices">${a.heroes.filter(h=>h.series===s.id).map(choice).join('')}</div>`).join('')
  const multiple=variants()&&(chosen.size>1||a.group||a.run.hero)
  popup('Choisir le héros',`<p>Agrandis une image ou coche ${variants()?'tes préférées':'ta préférée'}.</p>${body}
@@ -255,7 +269,10 @@ const generationActions={
   const row=button.closest('.object'),next=row.nextElementSibling??row.previousElementSibling
   row.remove();numberObjects();next.querySelector('input').focus()
  },
- mode(i){saveSettings({mode:+i?'direct':'ideas'})},
+ message(){
+  const {description,references,settings}=data.asset
+  popup('Message envoyé à Flow',`<p>${plural(settings.count,'message','messages')}, avec un numéro différent dans chacun.</p><p class="plain">${safe(messageFor(description,references.length,settings.count))}</p>`)
+ },
  ref(i){
   const refs=data.asset.references,r=refs[i]
   popup(safe(r.name),`<div class="preview"><img src="${safe(r.url)}" alt="Référence"></div>
@@ -271,7 +288,7 @@ const generationActions={
  importHero:()=>importForm(true),importRaw:()=>importForm(false),
  zoomHero(i){
   const h=data.asset.heroes.find(h=>h.number===+i)
-  popup(safe(h.name),`<div class="preview">${pic(h.image)}</div>${footer(btn('gallery','ArrowLeft','Galerie','border'),btn('pick-'+i,'Check',panels().selected.has(+i)?'Désélectionner':'Sélectionner','primary'))}`,'wide')
+  popup(safe(h.name),`<div class="preview">${pic(h.image)}</div>${h.sent?`<details class="seriesInfo"><summary>${safe(h.model??'Modèle inconnu')} · Message envoyé à Flow</summary><p class="plain">${safe(h.sent)}</p></details>`:''}${footer(btn('gallery','ArrowLeft','Galerie','border'),btn('pick-'+i,'Check',panels().selected.has(+i)?'Désélectionner':'Sélectionner','primary'))}`,'wide')
  },
  pick(i){
   const {selected}=panels(),added=!selected.delete(+i)
@@ -316,8 +333,8 @@ const generationForms={
  },
  async series(form){
   const references=[...(form.has('inherit')?data.asset.references:[]),...localRefs(form.getAll('images'))]
-  const {model,count}=revision.settings
-  await confirmAction('series',{description:form.get('description').trim(),model,count,references})
+  const {mode,model,count}=revision.settings
+  await confirmAction('series',{description:form.get('description').trim(),mode,model,count,references})
  },
  import(form){
   const {hero,file,cut}=importing

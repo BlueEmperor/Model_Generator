@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from PIL import Image
-from playwright.sync_api import Browser, Error, Page, sync_playwright
+from playwright.sync_api import Browser, Error, Locator, Page, sync_playwright
 
 import config
 import link
@@ -47,8 +47,11 @@ def open_page() -> Iterator[Page]:
             page.close()
 
 
-def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[str]) -> Iterator[tuple[int, Image.Image]]:
-    """Une image carrée par demande (prompt, images jointes) : (indice de la demande, image), dès qu'elle est prête.
+def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[str]) -> Iterator[tuple[int, Image.Image, str | None, str]]:
+    """Une image carrée par demande (prompt, images jointes), dès qu'elle est prête.
+
+    Rend (indice de la demande, image, modèle réellement utilisé, message envoyé) ; le modèle est None si Flow ne le dit pas.
+    Des demandes au même texte sont interchangeables : leurs images prennent les premiers indices libres.
 
     Un projet Flow neuf, puis une session de l'agent par demande : elles génèrent en parallèle. Flow peut en oublier.
     `models` : le modèle voulu, puis ceux de repli si son quota est épuisé. Les images jointes ont des noms distincts.
@@ -58,12 +61,14 @@ def generate(page: Page, requests: list[tuple[str, list[Path]]], models: list[st
     files = list(dict.fromkeys(file for _, references in requests for file in references))
     if files:
         _upload(page, files)
-    for prompt, references in requests:
+    messages = [message(prompt, bool(references), n, len(requests)) for n, (prompt, references) in enumerate(requests, start=1)]
+    for text, (_, references) in zip(messages, requests):
         _new_session(page)
         for reference in references:
             _attach(page, reference.name)
-        _send(page, _message(prompt, bool(references)))
-    yield from _collect(page, [prompt for prompt, _ in requests], models[1:], imported=len(files))
+        _send(page, text)
+    for n, image, model in _collect(page, [prompt for prompt, _ in requests], models[1:], imported=len(files)):
+        yield n, image, model, messages[n]
 
 
 def _start_chrome() -> None:
@@ -211,13 +216,18 @@ def _attach(page: Page, name: str) -> None:
     items.first.wait_for(state="hidden")
 
 
-def _message(prompt: str, with_references: bool) -> str:
+def message(prompt: str, with_references: bool, number: int | str, count: int | str) -> str:
+    """Tout ce que Flow reçoit. Le numéro distingue les sessions, même si leurs prompts sont identiques."""
     return (
-        "Generate exactly 1 image now with the prompt below, verbatim: do not rewrite, shorten or extend it, "
+        f"{_mark(number, count)} Generate exactly 1 image now with the prompt below, verbatim: do not rewrite, shorten or extend it, "
         "and do not ask questions."
         + (" Give the attached images as references." if with_references else "")
         + "\n\n" + prompt
     )
+
+
+def _mark(number: int | str, count: int | str) -> str:
+    return f"Request {number} of {count}."
 
 
 def _send(page: Page, message: str) -> None:
@@ -232,7 +242,7 @@ def _send(page: Page, message: str) -> None:
     editor.filter(has_text=re.compile(r"\S")).wait_for(state="hidden")  # un message non envoyé suivrait dans la session suivante
 
 
-def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int) -> Iterator[tuple[int, Image.Image]]:
+def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int) -> Iterator[tuple[int, Image.Image, str | None]]:
     """Rend chaque image dès qu'elle est prête, reliée à son prompt : elles arrivent dans le désordre."""
     reuse_button = "button:has(mat-icon:text-is('redo'))"  # absent des images importées
     ready = page.locator(f"flow-image-tile:has({reuse_button}) img.image[data-media-id][src]")
@@ -255,7 +265,9 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
                 tile = page.locator(f"flow-image-tile:has(img[data-media-id='{media_id}'])")
                 tile.locator(reuse_button).first.dispatch_event("click")  # recopie le prompt de l'image dans l'éditeur
                 editor.filter(has_text=re.compile(r"\S")).wait_for(timeout=10_000)
-                n = _closest(editor.inner_text(), prompts)
+                closest = prompts[_closest(editor.inner_text(), prompts)]
+                same = [n for n, prompt in enumerate(prompts) if prompt == closest]
+                n = next((n for n in same if n not in found), same[0])
                 image = None if n in found else _download(page, src)
             except (Error, RuntimeError) as error:
                 print(f"[FLOW] Lecture d'une image à réessayer : {str(error).splitlines()[0]}")
@@ -263,7 +275,7 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
             seen.add(media_id)
             if image:
                 found.add(n)
-                yield n, image
+                yield n, image, _model(page, tile)
         if last_pass:
             link.event("Flow", f"{len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}", level="warning")
             return
@@ -273,21 +285,21 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
         if len(answered) == len(prompts) and time.monotonic() > last_answer + ANSWER_MAX_WAIT_S:
             answered.clear()  # une réponse est restée sans effet, ou le modèle de repli n'a plus de quota non plus
         if len(answered) < len(prompts):
-            n = _open_session(page, next(turns), prompts)
+            n = _open_session(page, next(turns), len(prompts))
             if n is not None and n not in answered and _switch_model(page, fallbacks):
                 answered.add(n)
                 last_answer = time.monotonic()
 
 
-def _open_session(page: Page, turn: int, prompts: list[str]) -> int | None:
-    """Ouvre les sessions à tour de rôle : seule celle qui est ouverte montre sa question. Rend l'indice de son prompt."""
+def _open_session(page: Page, turn: int, count: int) -> int | None:
+    """Ouvre les sessions à tour de rôle : seule celle qui est ouverte montre sa question. Rend l'indice de sa demande."""
     _open_history(page)
     sessions = page.locator(f"{PANEL} button.session-item-button")
     sessions.first.wait_for()
     sessions.nth(turn % sessions.count()).dispatch_event("click")
     page.wait_for_timeout(500)
     text = " ".join(page.locator(PANEL).inner_text().split())
-    return next((n for n, prompt in enumerate(prompts) if " ".join(prompt.split()) in text), None)
+    return next((n for n in range(count) if _mark(n + 1, count) in text), None)
 
 
 def _switch_model(page: Page, fallbacks: list[str]) -> bool:
@@ -308,6 +320,22 @@ def _switch_model(page: Page, fallbacks: list[str]) -> bool:
             return True
     choices = ", ".join(text.split("\n")[0] for text in offered)
     raise RuntimeError(f"Flow attend une réponse et aucun modèle de repli n'est proposé ({choices}), voir {page.url}")
+
+
+def _model(page: Page, tile: Locator) -> str | None:
+    """Le modèle écrit sur la fiche de l'image, qui s'ouvre au survol de son titre."""
+    title = tile.locator("flow-tile-hover-footer button").first
+    names = "|".join(map(re.escape, config.IMAGE_MODELS))
+    row = page.locator(f"{OVERLAY} .metadata-row", has_text=re.compile(rf"({names})\s*$")).first
+    try:
+        title.dispatch_event("mouseenter", timeout=5000)
+        found = re.search(rf"({names})\s*$", row.inner_text(timeout=5000))
+        title.dispatch_event("mouseleave", timeout=5000)
+        row.wait_for(state="hidden", timeout=5000)  # sinon la suivante lirait cette fiche-ci
+    except Error as error:  # l'image est bonne quand même
+        print(f"[FLOW] Modèle de l'image illisible : {str(error).splitlines()[0]}")
+        return None
+    return found and found[1]
 
 
 def _closest(text: str, prompts: list[str]) -> int:

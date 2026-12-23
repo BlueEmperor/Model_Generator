@@ -58,7 +58,7 @@ class Etape3(unittest.TestCase):
             if view in self.forget:  # Flow oublie une image
                 self.forget.remove(view)
                 continue
-            yield n, square()
+            yield n, square(), models[0], prompt
 
     def step(self, step, asks=False, **answer):
         """`answer` : ce que la page a laissé dans la fiche. `asks` : l'étape doit poser sa question."""

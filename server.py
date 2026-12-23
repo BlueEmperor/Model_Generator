@@ -168,7 +168,7 @@ def _series(asset: Path, content: dict) -> None:
     if not (description := content["description"].strip()):
         raise ValueError("Il faut une description.")
     references = projects.save_references(asset, content["references"])
-    settings.write(asset, {key: content[key] for key in ("model", "count")})
+    settings.write(asset, {key: content[key] for key in ("mode", "model", "count")})
     if hero_ready(asset):
         question = card(asset).get("question")  # l'avant ou les vues attendront encore après
     else:

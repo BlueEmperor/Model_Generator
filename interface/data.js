@@ -27,6 +27,8 @@ const data = {
       'gemini-4-hydrogen': ['Gemini Hydrogen', ['low', 'medium', 'high', 'xhigh']],
     },
   },
+  // Le message que Flow reçoit autour du texte, copie de `message` (services/flow.py). Avec des images jointes, il les annonce aussi.
+  envelope: 'Request {n} of {count}. Generate exactly 1 image now with the prompt below, verbatim: do not rewrite, shorten or extend it, and do not ask questions.\n\n{text}',
   machine: {blender: 'blender',
     agy: 'agy',
     chrome: 'google-chrome',
@@ -65,7 +67,8 @@ const EXAMPLE = {
   references: [], // images dans l’ordre du prompt, chacune avec name et url locale
   version: 1, // numéro de version des résultats
   auto: [false, true, true, true], // lancement à la fin de l’étape précédente
-  // heroes[].number identifie une proposition, image sa clé média, series sa série.
+  // heroes[].number identifie une proposition, image sa clé média, series sa série. model est le modèle réellement utilisé,
+  // sent le message envoyé à Flow ; null s’ils ne sont pas connus.
   // Séries avec id, description, references, count, mode et model d’origine : description est null si elle n’a pas été gardée. Un héros importé a sa propre série :
   // mode import, file = { name, url }, cut = vrai si l’image était déjà détourée.
   series: [],

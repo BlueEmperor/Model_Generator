@@ -63,7 +63,7 @@ def paint(todo: dict[Path, list[str]]) -> None:
             wanted = asked.get("image_model") or setting(asset, "IMAGE_MODEL")
             subject = asked.get("subject") or card(asset).get("description") or title(asset)
             (asset / "views" / "attempts").mkdir(exist_ok=True)
-            for n, image in flow.generate(
+            for n, image, _model, _sent in flow.generate(
                 page,
                 requests=[
                     (_prompt(view, subject), [asset / "views" / f"clay_{view}.png", asset / "hero.png"]) for view in views

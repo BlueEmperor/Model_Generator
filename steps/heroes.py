@@ -1,4 +1,6 @@
-"""Étape 1b : les propositions. Google Flow dessine une image par idée, dans proposals/<numéro de l'idée>.png."""
+"""Étape 1b : les propositions. Google Flow dessine une image par idée, ou plusieurs essais du même texte, dans proposals/<numéro>.png.
+
+images.json garde le modèle et le message de chacune, ou `null` pour une image que Flow a oubliée."""
 
 import json
 from pathlib import Path
@@ -30,27 +32,32 @@ def done(asset: Path) -> bool:
 def run(assets: list[Path]) -> None:
     with flow.open_page() as page:
         for asset in assets:
-            asked, ideas = pending(asset), json.loads((asset / "ideas.json").read_text())
+            asked = pending(asset)
             missing = _missing(asset, asked)
             link.event("Flow", f"{len(missing)} image(s) demandée(s)", asset)
             (asset / "proposals").mkdir(exist_ok=True)
             references = [asset / "refs" / reference["file"] for reference in asked["references"]]
-            for n, image in flow.generate(
+            for n, image, model, sent in flow.generate(
                 page,
-                requests=[(_prompt(ideas[number - 1]), references) for number in missing],
+                requests=[(prompt, references) for prompt in _prompts(asset, asked, missing)],
                 models=config.IMAGE_MODELS[config.IMAGE_MODELS.index(asked["image_model"]):],
             ):
                 save_png(image, _file(asset, missing[n]))
+                _note(asset, {str(missing[n]): {"model": model, "sent": sent}})
             close(asset)
 
 
 def close(asset: Path) -> None:
-    """Flow a fini : ce qu'il a oublié ne sera pas redemandé. Une image notée `null` dans images.json manque pour de bon."""
+    """Flow a fini : ce qu'il a oublié ne sera pas redemandé."""
     asked = pending(asset)
     missing = _missing(asset, asked)
     if len(missing) == asked["proposals"]:
         raise RuntimeError("Flow n'a rendu aucune image, relance l'étape pour réessayer.")
-    save_json(load_json(asset / "images.json") | dict.fromkeys(map(str, missing)), asset / "images.json")
+    _note(asset, dict.fromkeys(map(str, missing)))
+
+
+def _note(asset: Path, images: dict[str, dict | None]) -> None:
+    save_json(load_json(asset / "images.json") | images, asset / "images.json")
 
 
 def _missing(asset: Path, asked: dict) -> list[int]:
@@ -62,6 +69,13 @@ def _missing(asset: Path, asked: dict) -> list[int]:
 
 def _file(asset: Path, number: int) -> Path:
     return asset / "proposals" / f"{number:02d}.png"
+
+
+def _prompts(asset: Path, asked: dict, numbers: list[int]) -> list[str]:
+    if asked["mode"] == "direct":
+        return [asked["subject"]] * len(numbers)
+    ideas = json.loads((asset / "ideas.json").read_text())
+    return [_prompt(ideas[number - 1]) for number in numbers]
 
 
 def _prompt(idea: dict) -> str:

@@ -19,6 +19,7 @@ AGY = "agy"
 CHROME = "google-chrome"
 CHROME_PORT = 9222
 CHROME_PROFILE = Path.home() / ".chrome-flow-profile"  # connecté au compte Google
+PROMPT_MODE = "ideas"  # "ideas" : Gemini invente une idée par image ; "direct" : la description part telle quelle à Flow
 IMAGE_MODELS = ["Nano Banana 3", "Nano Banana 2.1", "Nano Banana 2 Lite"]  # libellés de Flow, du meilleur au moins bon : si le quota est épuisé, le suivant sert de repli
 IMAGE_MODEL = IMAGE_MODELS[0]
 PROPOSALS = 4  # images par objet, par défaut

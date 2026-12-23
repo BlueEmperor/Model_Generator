@@ -55,7 +55,8 @@ def title(asset: Path) -> str:
 
 def setting(asset: Path, name: str):
     """La valeur de config.py, ou celle que l'objet a en propre."""
-    return card(asset).get("settings", {}).get(name, getattr(config, name))
+    # Un objet d'avant ces réglages garde son comportement, quelles que soient les dernières valeurs utilisées.
+    return ({"PROMPT_MODE": "ideas"} | card(asset).get("settings", {})).get(name, getattr(config, name))
 
 
 def file_name(text: str) -> str:

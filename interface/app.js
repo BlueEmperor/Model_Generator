@@ -52,6 +52,7 @@ const SERVICES = ['blender', 'agy', 'chrome', 'port', 'profile', 'retry', 'wait'
 const FIELDS = {
   autoViews:{label:"Validation"},
   output: { label: 'Copie du GLB', placeholder: 'Aucune · Ex. ~/Modèles' },
+  mode: { label: 'Point de départ', options: ['ideas', 'direct'] },
   model: { label: 'Modèle d’image', options: ['Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite'] },
   count: { label: 'Propositions', min: 1, max: 8 },
   cut: { label: 'Détourage' },

@@ -58,7 +58,7 @@ class Etape1(unittest.TestCase):
         for n in reversed(range(len(prompts))):  # dans le désordre
             if len(self.prompts) in (1, 3) and n == 1:
                 continue  # Flow oublie une image
-            yield n, Image.new("RGB", (8, 8), "red")
+            yield n, Image.new("RGB", (8, 8), "red"), models[-1], prompts[n]
 
     def step(self, step, asset):
         if not step.done(asset):
@@ -124,6 +124,27 @@ class Etape1(unittest.TestCase):
         before = (asset / "request.json").read_text()
         pipeline.prepare(asset)  # déjà demandé : repris sans rien changer
         self.assertEqual((asset / "request.json").read_text(), before)
+
+    def test_prompt_direct(self):
+        """Le texte part tel quel, une fois par image, sans Gemini. Chaque image garde son modèle et le message reçu par Flow."""
+        [asset] = projects.create_assets(self.project, [{"name": "coffre"}], settings.latest() | {"PROMPT_MODE": "direct", "PROPOSALS": 3, "IMAGE_MODEL": config.IMAGE_MODELS[1]})
+        projects.edit(asset, {"description": "a wooden chest,\nwhite background"})
+        pipeline.prepare(asset)
+        self.assertEqual(pipeline.tool(asset), "Flow")
+        self.step(ideas, asset)
+        self.step(heroes, asset)
+        self.assertEqual(self.prompts, [["a wooden chest,\nwhite background"] * 3])
+        self.assertFalse((asset / "ideas.json").exists())
+        images = json.loads((asset / "images.json").read_text())
+        self.assertEqual((images["1"], images["2"]), ({"model": config.IMAGE_MODELS[-1], "sent": self.prompts[0][0]}, None))  # Flow a oublié la 2
+        projects.update(asset, settings=card(asset)["settings"] | {"PROMPT_MODE": "ideas"})
+        pick.new_series(asset, "une malle", [])
+        self.step(ideas, asset)  # l'idée n° 4 va avec l'image n° 4
+        self.step(heroes, asset)
+        self.assertIn("une malle 1.", self.prompts[1][0])
+        old = {"settings": {"PROPOSALS": 3}}
+        with patch.object(config, "PROMPT_MODE", "direct"), patch.object(state, "card", lambda _: old):  # objet d'avant ce réglage
+            self.assertEqual(state.setting(asset, "PROMPT_MODE"), "ideas")
 
     def test_ancienne_demande(self):
         """Une demande d'avant les séries séparées : lue sans être réécrite, et une nouvelle série s'y ajoute."""

@@ -11,6 +11,7 @@ import config
 import pipeline
 import projects
 import settings
+from services import flow
 from state import card, hero_ready, load_json, origin, pending, series, title
 from steps import clay, pick_views, rebuild, trellis, views
 
@@ -38,6 +39,7 @@ def snapshot(project: str, slug: str, queue) -> dict:
     data = {
         "agents": {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()},
         "machine": settings.machine(),
+        "envelope": flow.message("{text}", False, "{n}", "{count}"),
         "projects": [_project(id, root, id in roots) for id, root in projects.known().items()],
         "project": project, "assets": [], "asset": None, "queue": waiting, "paused": any(asset.name in waiting and queue.paused(asset) for _, asset in everything), "limits": {},
     }
@@ -232,8 +234,9 @@ def _heroes(asset: Path, addresses: dict[str, str]) -> tuple[list[dict], list[di
             return [], []
         file = {"name": hero.name, "url": addresses["hero"]}
         one = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1}
-        return [one], [{"number": 1, "name": title(asset), "image": "hero", "series": 1}]
+        return [one], [{"number": 1, "name": title(asset), "image": "hero", "series": 1, "model": None, "sent": None}]
     titles = [idea.get("title", "") for idea in load_json(asset / "ideas.json") or []]
+    drawn = load_json(asset / "images.json")
     numbers = sorted(int(path.stem) for path in (asset / "proposals").glob("[0-9]*.png"))  # Flow peut en oublier
     shown = [
         {
@@ -242,10 +245,13 @@ def _heroes(asset: Path, addresses: dict[str, str]) -> tuple[list[dict], list[di
         }
         for n, one in enumerate(every, start=1)
     ]
-    return shown, [
-        {"number": n, "name": titles[n - 1] if n <= len(titles) else "", "image": f"p{n}", "series": sum(one["first"] <= n for one in every)}
-        for n in numbers
-    ]
+    heroes = []
+    for n in numbers:
+        id = sum(one["first"] <= n for one in every)
+        asked = every[id - 1]
+        name = f"Essai {n - asked['first'] + 1}" if asked["mode"] == "direct" else titles[n - 1] if n <= len(titles) else ""
+        heroes.append({"number": n, "name": name, "image": f"p{n}", "series": id} | (drawn.get(str(n)) or {"model": None, "sent": None}))
+    return shown, heroes
 
 
 def _views(asset: Path, queue, pictures: dict[str, Path]) -> list[dict]:

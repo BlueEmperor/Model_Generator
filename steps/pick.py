@@ -27,7 +27,7 @@ def new_series(asset: Path, subject: str, references: list[dict]) -> None:
     """Demande une série avec les réglages du moment. Un héros déjà choisi le reste, et la suite n'est pas touchée."""
     every, chosen = _settled(asset), load_json(asset / "request.json").get("chosen")
     asked = {
-        "mode": "ideas", "subject": subject, "references": references,
+        "mode": setting(asset, "PROMPT_MODE"), "subject": subject, "references": references,
         "image_model": setting(asset, "IMAGE_MODEL"), "proposals": setting(asset, "PROPOSALS"),
         "first": every[-1]["first"] + every[-1]["proposals"] if every else 1,
     }

@@ -43,7 +43,8 @@ function addSeries(a,{description,references,count,mode,model}){
  const id=a.series.length+1
  a.series.push({id,description,references,count,mode,model})
  for(const hero of EXAMPLE.heroes.slice(0,count)){
-   a.heroes.push({...hero, number:a.heroes.length+1, image:'p'+hero.number,series:id})
+   const n=a.heroes.length+1,direct=mode==='direct',k=hero.number
+   a.heroes.push({number:n,name:direct?'Essai '+k:hero.name,image:'p'+k,series:id,model,sent:messageFor(direct?description:hero.name,references.length,count,k)})
  }
  if(!a.run.hero)a.run.imageModel=model
 }
@@ -308,12 +309,12 @@ const replies={
  // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
  login(a){addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},
  drive(a){compute(a,1,3)},
- // series : description, references, model et count de la nouvelle série. Refusée si l’objet calcule ou attend dans la file.
+ // series : description, references, mode, model et count de la nouvelle série. Refusée si l’objet calcule ou attend dans la file.
  // Le héros actif et la suite ne changent pas, même une fois la série dessinée.
- series(a,{description,references,model,count}){
+ series(a,{description,references,mode,model,count}){
   if(busy(a)||runStatus(a)==='queued')return notify('Cet objet calcule ou attend dans la file.')
-  Object.assign(a.settings,{model,count})
-  drawing.set(a,{inputs:{description,references,model,count,mode:a.settings.mode},steps:structuredClone(a.steps)})
+  Object.assign(a.settings,{mode,model,count})
+  drawing.set(a,{inputs:{description,references,mode,model,count},steps:structuredClone(a.steps)})
   a.run.extra=!!a.run.hero
   if(!a.run.hero)Object.assign(a,{description,references})
   draw(a)

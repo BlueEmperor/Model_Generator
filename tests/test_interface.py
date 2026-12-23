@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright
 
 import config
 import settings
+from services import flow
 
 PAGE = config.ROOT / "interface"
 SCREENS = ("pipeline", "suivi", "atelier")
@@ -170,6 +171,8 @@ class Interface(unittest.TestCase):
         page.keyboard.press("Escape")
         self.assertIn("indisponibles", page.inner_text(".quotas"))
         catalog = {label: config.AGENT_MODELS[key] for key, label in settings.AGENTS.items()}
+        alone, joined = (flow.message("un <coffre>", with_references, 1, 4) for with_references in (False, True))
+        self.assertEqual(page.evaluate("[0, 2].map(n => messageFor('un <coffre>', n, 4))"), [alone, joined])
         self.assertEqual(page.evaluate("data.agents"), json.loads(json.dumps(catalog)))  # la démo suit config.py
 
         self.open("raw")
@@ -332,6 +335,8 @@ class Interface(unittest.TestCase):
         page.click("dialog [data-a=series]")
         page.fill("dialog [name=description]", "Un robot <b>rouge</b>")
         page.click("dialog [data-a=adjust-count-Minus]")
+        page.click("dialog [data-a=choose-mode-1]")
+        self.assertIn("Texte envoyé à Flow", page.inner_text("dialog form"))
         page.click("dialog #model")
         page.click("#options button:has-text('2.1')")
         self.assertEqual(page.input_value("dialog [name=description]"), "Un robot <b>rouge</b>")
@@ -347,7 +352,10 @@ class Interface(unittest.TestCase):
         self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.run.imageModel, data.asset.description.includes('rouge')]"), [2, "Nano Banana 3", False])
         self.assertEqual(page.evaluate("data.asset.series.map(s => [s.model, s.count])"), [["Nano Banana 3", 8], ["Nano Banana 2.1", 7]])
         page.click("[data-a=gallery] >> nth=0")
-        self.assertIn("Série 02 · 7 propositions", page.inner_text("dialog"))
+        self.assertIn("Série 02 · Prompt direct · 7 propositions", page.inner_text("dialog"))
+        page.click("dialog [data-a=zoomHero-9]")
+        self.assertTrue(page.text_content("dialog .plain").endswith("\n\nUn robot <b>rouge</b>"))
+        page.click("dialog [data-a=gallery]")
         page.click("dialog [data-a=series]")
         page.click("dialog .primary")
         page.click(".live [data-a=stop]")

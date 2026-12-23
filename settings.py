@@ -18,7 +18,7 @@ PIXELS = (1024, 2048, 4096)
 
 # Ce que chaque étape de la pipeline utilise, donc ce qu'on retient à son départ.
 USED = {
-    "ideas": ["IMAGE_MODEL", "PROPOSALS"],
+    "ideas": ["PROMPT_MODE", "IMAGE_MODEL", "PROPOSALS"],
     "cutout": ["CUTOUT_MODEL"],
     "trellis": ["COLAB_GPUS", "TRELLIS"],
     "clay": ["CLAY_SIZE"],
@@ -66,9 +66,9 @@ def latest() -> dict:
 def started(asset: Path, step: str) -> None:
     """Une étape démarre : ses valeurs sont notées dans l'objet, et proposées aux prochains."""
     values = {name: setting(asset, name) for name in USED.get(step, [])}
-    if step == "ideas":  # figées dans la demande, même si l'objet a changé depuis
+    if step in ("ideas", "heroes"):  # figées dans la demande, même si l'objet a changé depuis
         asked = pending(asset)
-        values = {"IMAGE_MODEL": asked["image_model"], "PROPOSALS": asked["proposals"]}
+        values = {"PROMPT_MODE": asked["mode"], "IMAGE_MODEL": asked["image_model"], "PROPOSALS": asked["proposals"]}
     elif step == "views" and origin(asset).get("image_model"):  # les vues suivent le modèle du héros : rien n'a été choisi ici
         values = {}
     if values:
@@ -172,6 +172,7 @@ def _text(value: str) -> str:
 
 # Nom dans la page : (nom dans config.py, ou clé de TRELLIS ; conversion).
 FIELDS = {
+    "mode": ("PROMPT_MODE", _choice(("ideas", "direct"))),
     "model": ("IMAGE_MODEL", _choice(config.IMAGE_MODELS)),
     "count": ("PROPOSALS", _number(1, 8)),
     "cut": ("CUTOUT_MODEL", _text),

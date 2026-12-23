@@ -2,7 +2,7 @@
 
 `demo.html`, à ouvrir directement dans un navigateur récent, montre toute l’interface avec des données simulées : rien n’y est lancé ni modifié. Le menu **Démo**, en bas à droite, saute d’une situation à l’autre.
 
-`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : variantes, imports, prompt direct, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 4 à 6. Les parties ci-dessous décrivent la démo complète.
+`index.html` est la vraie page, ouverte par `uv run main.py`. Elle cache ce que le serveur ne sait pas encore faire : variantes, imports, validation automatique des vues, duplication et corbeille. La suite est dans `notes/plan_refonte_interface.md`, lots 4 à 6. Les parties ci-dessous décrivent la démo complète.
 
 ## Les trois écrans
 
@@ -13,7 +13,7 @@
 ## Préparer et lancer un objet
 
 1. **Nouvel objet** demande seulement un titre. Coller plusieurs lignes crée plusieurs objets. Deux titres identiques restent deux objets. Rien ne se lance à la création.
-2. Dans **Héros 2D**, écris la description et ajoute des références si tu en as, puis clique sur **Démarrer**.
+2. Dans **Héros 2D**, écris la description et ajoute des références si tu en as, puis clique sur **Démarrer**. **Idées avec Gemini** invente une idée par image. **Prompt direct** envoie ton texte tel quel à Flow ; **Voir le message envoyé** montre exactement ce qu’il reçoit. **Nouvelle série**, dans la galerie, ajoute des images sans toucher au héros déjà choisi.
 3. Coche un héros pour le garder, ou plusieurs pour créer des variantes indépendantes.
 4. Les étapes 2 à 4 s’enchaînent si leur **Auto** est actif. Le réactiver après coup ne lance rien.
 

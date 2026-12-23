@@ -98,11 +98,12 @@ function provider(name) {
 }
 icons.Trash = '<path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/>'
 
+const MODES = { ideas: 'Idées avec Gemini', direct: 'Prompt direct' }
 function segments(key, label, options) {
   const agent = key === 'agent'
   const choices = options.map((value, i) => {
-    const text = agent ? provider(value) + value : +value / 1024 + 'K'
-    const title = agent ? ['ChatGPT · Codex', 'Claude · Claude Code', 'Gemini · Antigravity'][i] : value + ' px'
+    const text = agent ? provider(value) + value : MODES[value] ?? +value / 1024 + 'K'
+    const title = key === 'mode' ? '' : agent ? ['ChatGPT · Codex', 'Claude · Claude Code', 'Gemini · Antigravity'][i] : value + ' px'
     return btn('choose-' + key + '-' + i, '', text, '', title, pressed(values()[key] === value))
   })
   return `<div class="segments ${key}" role="group" aria-label="${label}">${choices.join('')}</div>`
@@ -132,7 +133,7 @@ function field(key) {
   if(key==='autoViews')return setting(key,toggle('validate','Valider automatiquement les vues conformes',value))
   let input
   if (['agentModel', 'effort'].includes(key)) input = agentList(key, label)
-  else if (['texture', 'clay'].includes(key)) input = segments(key, label, options)
+  else if (['mode', 'texture', 'clay'].includes(key)) input = segments(key, label, options)
   else if (options) {
     const choices = options.map((item) => {
       const text = item.replace('_cascade', ' · Cascade')
@@ -173,6 +174,7 @@ function adjust(argument) {
   saveSettings({ [key]: Math.min(max, Math.max(min, +next.toFixed(2))) })
 }
 const HELP={
+ mode:'Gemini invente une idée différente par image. En prompt direct, chaque image est un essai de ton texte.',
  model:'Flow utilise ce modèle pour les propositions puis pour les vues. Un modèle de repli peut être utilisé si le quota est atteint.',
  count:'Nombre maximal d’images par série. Chaque essai consomme une génération Flow.',
  cut:'Isole le héros avant la 3D. Un modèle lourd peut dépasser la mémoire graphique.',
@@ -216,14 +218,15 @@ async function saveSettings(changes,redraw=true){
 function frozen(i){
  const {series,run,used,steps}=data.asset,asked=series.at(-1)
  if(DEMO||revision||!['queued','stopped','error'].includes(steps[i].status))return {}
- return [asked?{model:asked.model,count:asked.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
+ return [asked?{mode:asked.mode,model:asked.model,count:asked.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
 }
 function settingsGrid(i,locked=false){
  const a=data.asset,finished=a.steps[i].status==='done'
- const fields=STEP_UI[i].settings.filter(key=>key in a.settings).map(key=>{
+ const keys=[...(!i&&(revision||locked)?['mode']:[]),...STEP_UI[i].settings] // avant le premier départ, le mode est au-dessus de la description
+ const fields=keys.filter(key=>key in a.settings).map(key=>{
   if(!locked&&!(key in frozen(i)))return field(key)
   const value=frozen(i)[key]??(finished&&a.used?a.used[key]??'Non renseigné':a.settings[key])
-  const text=key==='agentModel'?modelName(value):key==='autoViews'?value?'Activée':'Désactivée':value
+  const text=key==='agentModel'?modelName(value):key==='mode'?MODES[value]??value:key==='autoViews'?value?'Activée':'Désactivée':value
   return setting(key,`<output>${safe(text)}</output>`)
  }).join('')
  return `<div class="inline settingsGrid">${fields}</div>
