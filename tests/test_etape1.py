@@ -69,7 +69,7 @@ class Etape1(unittest.TestCase):
         Image.new("RGB", (8, 8)).save(content, "JPEG")
         reference = "data:image/jpeg;base64," + base64.b64encode(content.getvalue()).decode()
         wanted = {"name": " Épée ", "references": [{"name": "vue.jpg", "url": reference}]}
-        with self.assertRaisesRegex(ValueError, "référence"):
+        with self.assertRaisesRegex(ValueError, "« x »"):
             projects.create_assets(self.project, [wanted, {"name": "hache", "references": [{"name": "x", "url": "data:image/png;base64,AAAA"}]}], {})
         self.assertEqual(projects.assets_in(self.project), [])  # une image refusée : rien n'est créé
         [asset] = projects.create_assets(self.project, [wanted], settings.latest() | {"PROPOSALS": 3, "IMAGE_MODEL": config.IMAGE_MODELS[1]})

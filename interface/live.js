@@ -3,7 +3,7 @@
 const DEMO = false
 const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, limits: {} }
 // Ce que le serveur ne sait pas encore faire : ces boutons sont cachés. À retirer d'ici, lot par lot.
-const LATER = new Set(['validate', 'importHero', 'importRaw', 'sideCopy', 'trash', 'discard'])
+const LATER = new Set(['validate', 'sideCopy', 'trash', 'discard'])
 
 let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
   loaded = false,
@@ -122,7 +122,7 @@ async function post(name, content) {
   try {
     await attach(content)
   } catch {
-    return { error: 'Une des images ajoutées n’est plus lisible.' }
+    return { error: 'Un des fichiers ajoutés n’est plus lisible.' }
   }
   let response
   try {
@@ -135,9 +135,9 @@ async function post(name, content) {
   }
   return response.json().catch(() => ({ error: 'Le serveur a refusé cette demande.' }))
 }
-/** Les images ajoutées dans la page partent avec leur contenu ; celles du serveur gardent leur adresse. */
-async function attach({ references, changes, objects = [] }) {
-  const lists = [references, changes?.references, ...objects.map((one) => one.references)]
+/** Les fichiers ajoutés dans la page partent avec leur contenu ; celles du serveur gardent leur adresse. */
+async function attach({ references, file, changes, objects = [] }) {
+  const lists = [references, file && [file], changes?.references, ...objects.map((one) => one.references)]
   for (const image of lists.flat()) {
     if (!image?.url.startsWith('blob:')) continue
     const blob = await (await fetch(image.url)).blob()

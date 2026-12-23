@@ -16,7 +16,7 @@ from state import card, hero_ready, load_json, origin, pending, series, title
 from steps import clay, pick_views, rebuild, trellis, views
 
 # Le fichier ou dossier qui dit qu'une étape a déjà été commencée.
-STARTED = ["request.json", "drive.json", "views", "rebuild"]
+STARTED = [None, "drive.json", "views", "rebuild"]  # le héros : voir `live`
 # Les quatre étapes de la page, celles de pipeline.STEPS : nom, tâches.
 STEPS = [
     ("Héros 2D", ["Idées", "Images Flow", "Choix du héros", "Détourage"]),
@@ -98,7 +98,7 @@ def _details(asset: Path, queue, line: dict) -> dict:
         "series": asked, "heroes": heroes,
         "run": line["run"] | {
             "front": next((view for view, turn in clay.TURNS.items() if turn == camera.get("turn")), None),
-            "raw": None,
+            "raw": {"name": result["imported"], "url": f"model/{quote(asset.name)}/raw"} if "imported" in result else None,
             "hero": (request.get("chosen") if request else 1) if hero_ready(asset) else None,
             "extra": bool((pending(asset) or {}).get("extra")),
             "imageModel": origin(asset).get("image_model"),
@@ -170,7 +170,7 @@ def live(asset: Path, queue) -> tuple[int | None, str]:
     for name, status in (("failed", "error"), ("question", "waiting")):
         if (about.get(name) or {}).get("step") == number:  # sinon ses fichiers ont été changés à la main depuis
             return number, status
-    if about["run"] and (asset / STARTED[number]).exists():  # une variante ou une copie a ses fichiers sans avoir jamais calculé
+    if pending(asset) if number == 0 else (asset / STARTED[number]).exists():  # un héros choisi n'attend plus que son détourage
         return number, "stopped"
     return number, "ready" if number or hero_ready(asset) or about["description"] else "draft"
 
@@ -220,10 +220,14 @@ def _finished(number: int, modules: int, asset: Path, queue, passes: int) -> int
 
 def _summary(number: int, asset: Path, passes: int) -> str:
     if number == 0:
+        if origin(asset).get("mode") == "import" and hero_ready(asset):
+            return "Image importée"
         count = len(list((asset / "proposals").glob("[0-9]*.png")))
         return f"{count} proposition{'s' if count > 1 else ''}" if count else "Héros déposé à la main" if hero_ready(asset) else ""
     if number == 1:
         faces = _result(asset).get("face_count")
+        if "imported" in _result(asset):
+            return "GLB importé"
         return f"TRELLIS.2 · {faces:,} faces".replace(",", " ") if faces else "TRELLIS.2"
     if number == 2:
         count = sum((asset / "views" / f"{view}.png").is_file() for view in pick_views.VIEWS)
@@ -237,7 +241,7 @@ def _heroes(asset: Path, addresses: dict[str, str]) -> tuple[list[dict], list[di
         if not (hero := _hero(asset)):
             return [], []
         file = {"name": hero.name, "url": addresses["hero"]}
-        one = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1}
+        one = {"id": 1, "mode": "import", "file": file, "cut": hero.name == "hero_cut.png", "description": card(asset)["description"], "references": [], "count": 1, "byHand": True}
         return [one], [{"number": 1, "name": title(asset), "image": "hero", "series": 1, "model": None, "sent": None}]
     titles = [idea.get("title", "") for idea in load_json(asset / "ideas.json") or []]
     drawn = load_json(asset / "images.json")
@@ -247,13 +251,17 @@ def _heroes(asset: Path, addresses: dict[str, str]) -> tuple[list[dict], list[di
             "id": n, "mode": one["mode"], "model": one["image_model"], "count": one["proposals"], "description": one["subject"],
             "references": [{"name": ref["name"], "url": addresses[key]} for ref in one["references"] if (key := f"ref-{ref['file']}") in addresses],
         }
+        | ({"file": {"name": one["file"], "url": addresses.get(f"p{one['first']}")}, "cut": one["cut"]} if one["mode"] == "import" else {})
         for n, one in enumerate(every, start=1)
     ]
     heroes = []
     for n in numbers:
         id = sum(one["first"] <= n for one in every)
         asked = every[id - 1]
-        name = f"Essai {n - asked['first'] + 1}" if asked["mode"] == "direct" else titles[n - 1] if n <= len(titles) else ""
+        if asked["mode"] == "import":
+            name = Path(asked["file"]).stem
+        else:
+            name = f"Essai {n - asked['first'] + 1}" if asked["mode"] == "direct" else titles[n - 1] if n <= len(titles) else ""
         heroes.append({"number": n, "name": name, "image": f"p{n}", "series": id} | (drawn.get(str(n)) or {"model": None, "sent": None}))
     return shown, heroes
 

@@ -162,10 +162,10 @@ function heroGallery(){
  ${byHand()?'':footer(btn('series','Plus','Nouvelle série','border'),other?btn('replaceAsk','RefreshCw','Remplacer le héros','border'):'',btn('keep','Check',multiple?`Créer ${plural(chosen.size,'variante','variantes')}`:'Garder ce héros','primary','',chosen.size?'':'disabled'))}`,'wide gallery')
 }
 /** Un héros déposé à la main, sans demande : le serveur ne saurait pas le refaire. */
-const byHand=()=>!DEMO&&!!imported(0)
+const byHand=()=>!!data.asset.series[0]?.byHand
 function replaceForm(){
  popup('Remplacer le héros ?',`<p>Les propositions restent. L’objet repart du détourage avec la nouvelle image.</p>
- ${consequences(0,false,false)}${footer(btn('gallery','','Retour'),btn('replace','Check','Remplacer','primary'))}`)
+ ${consequences(0,{images:false})}${footer(btn('gallery','','Retour'),btn('replace','Check','Remplacer','primary'))}`)
 }
 function variantsForm(){
  const a=data.asset,chosen=panels().selected
@@ -189,7 +189,7 @@ function importForm(hero){
  <label class="upload">${ic(hero?'ImagePlus':'Box')} <span>Choisir un fichier</span><input type="file" id="importFile" accept="${hero?'image/png,image/jpeg,image/webp':'.glb'}"></label>
  <div id="importPreview"></div><p id="importNote" role="status"></p>
  ${hero?`<label>Description<textarea name="description" rows="2" placeholder="Facultatif. Elle guide la peinture des vues.">${safe(a.description)}</textarea></label>`:''}
- ${hero?consequences(0,!a.run.hero):a.steps[1].status==='blocked'?'':consequences(1)}
+ ${hero?consequences(0,{keep:!a.run.hero,images:false,launch:false}):consequences(1,{launch:false})}
  ${footer(cancel(),submit('Importer'))}</form>`,'import')
  $('dialog .primary').disabled=true
  $('#importFile').onchange=({target})=>checkImport(target.files[0],hero)

@@ -70,7 +70,7 @@ const EXAMPLE = {
   // heroes[].number identifie une proposition, image sa clé média, series sa série. model est le modèle réellement utilisé,
   // sent le message envoyé à Flow ; null s’ils ne sont pas connus.
   // Séries avec id, description, references, count, mode et model d’origine : description est null si elle n’a pas été gardée. Un héros importé a sa propre série :
-  // mode import, file = { name, url }, cut = vrai si l’image était déjà détourée.
+  // mode import, file = { name, url }, cut = vrai si l’image était déjà détourée. byHand : déposé dans le dossier, impossible à refaire.
   series: [],
   // run.id identifie l’exécution à cibler. run.front est l’orientation validée.
   // steps[].status = draft, blocked, ready, queued, running, waiting, stopping, stopped, error ou done.

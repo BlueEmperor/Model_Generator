@@ -552,14 +552,15 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.state(), ["draft", 0])  # le brut est là, les vues attendent un héros
         self.assertIn("Déjà détourée", choose(0, "importHero", "cut.png"))
         page.click("dialog .primary")
-        self.assertEqual(self.state(), ["waiting", 2])  # ni détourage ni Colab
+        self.assertEqual(self.state(), ["ready", 2])  # ni détourage ni Colab, et rien ne démarre
         self.assertEqual(page.evaluate("data.asset.run.raw.name"), "raw.glb")
 
         self.open("done")
         self.assertIn("détourage suivra", choose(0, "importHero", "opaque.png"))
         self.assertIn("Brut 3D · Vues de détail · Reconstruction", page.inner_text(".affected"))
+        self.assertIn("Rien ne démarre", page.inner_text(".affected"))
         page.click("dialog .primary")
-        self.assertEqual(self.state(), ["running", 0])
+        self.assertEqual(self.state(), ["ready", 0])
         self.assertEqual(page.evaluate("[data.asset.passes.length, data.asset.heroes.length]"), [0, 9])  # les anciennes propositions restent
         self.assertEqual(self.errors, [])
 

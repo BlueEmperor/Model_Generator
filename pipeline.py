@@ -50,6 +50,11 @@ def check_reset(asset: Path, first: int) -> None:
 def reset(asset: Path, first: int, also: tuple[str, ...] = ()) -> None:
     """Prépare une nouvelle exécution à partir de l'étape `first` de la page : ses résultats et tout ce qui en dépend partent dans archives/."""
     check_reset(asset, first)
+    set_aside(asset, first, also)
+
+
+def set_aside(asset: Path, first: int, also: tuple[str, ...] = ()) -> None:
+    """Les archive sans vérifier qu'ils pourraient être refaits : un fichier importé les remplace."""
     archive = archive_slot(asset, "reprise")
     # La dernière étape d'abord : coupé en route, l'objet garde un début cohérent.
     for name in [name for names in reversed(PRODUCTS[first:]) for name in names] + list(also):

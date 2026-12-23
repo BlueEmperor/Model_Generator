@@ -9,7 +9,7 @@ import config
 import link
 from services import blender
 from state import save_png, setting
-from steps import trellis
+from steps import pick, trellis
 
 SCRIPT = config.ROOT / "blender_scripts" / "clay_views.py"
 TURNS = {"front": 0, "back": 180, "left": -90, "right": 90}  # rotation à appliquer si l'avant de l'objet apparaît sur cette vue
@@ -30,8 +30,7 @@ def run(assets: list[Path]) -> None:
         shutil.rmtree(a / "views", ignore_errors=True)  # essais, vues et grilles faits avec une autre orientation
         if not (a / "hero.png").is_file():  # héros déposé déjà détouré : Flow a besoin d'un fond blanc
             with Image.open(a / "hero_cut.png") as image:
-                cut = image.convert("RGBA")
-            save_png(Image.alpha_composite(Image.new("RGBA", cut.size, "white"), cut).convert("RGB"), a / "hero.png")
+                save_png(pick.on_white(image.convert("RGBA")), a / "hero.png")
         link.event("Blender", "Rendu argile des 6 faces", a)
         _render(a, 0)
     for a in ready:

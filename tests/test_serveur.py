@@ -1,11 +1,13 @@
 """Le serveur et la vraie page, avec une fausse pipeline : uv run python -m unittest tests.test_serveur"""
 
+import base64
 import io
 import json
 import os
 import pty
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -760,6 +762,71 @@ class Serveur(unittest.TestCase):
         shutil.rmtree(around)
         self.assertEqual({(a["name"], a["parent"]) for a in self.data()["assets"][-3:]}, {("Épée", None), ("Variante 4", None), ("Variante 2", None)})
 
+    def test_imports(self):
+        """Un fichier est vérifié avant de remplacer quoi que ce soit, l'ancien résultat est archivé, et rien ne démarre."""
+        def picture(mode, color):
+            content = io.BytesIO()
+            Image.new("RGBA", (40, 30), color).convert(mode).save(content, "PNG")
+            return {"name": "Mon héros.png", "url": "data:image/png;base64," + base64.b64encode(content.getvalue()).decode()}
+
+        def glb(document, cut=0):
+            document = json.dumps(document).encode()
+            content = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(document), len(document), b"JSON") + document
+            return {"name": "brut.glb", "url": "data:model/gltf-binary;base64," + base64.b64encode(content[:len(content) - cut]).decode()}
+        opaque = picture("RGB", "red")
+        image = Image.new("RGBA", (40, 30))
+        image.paste("red", (10, 10, 30, 20))
+        content = io.BytesIO()
+        image.save(content, "PNG")
+        cut = {"name": "détouré.png", "url": "data:image/png;base64," + base64.b64encode(content.getvalue()).decode()}
+        good = glb({"meshes": [{}], "buffers": [{"byteLength": 0}]})
+
+        # Le brut d'abord, sur un brouillon : il attend un héros.
+        [coffre] = self.create("Coffre")
+        self.order("edit", coffre, changes={"description": ""})
+        before = card(coffre)
+        for order, file, reason in (
+            ("importRaw", glb({}), "aucun modèle"), ("importRaw", glb({"meshes": [{}]}, cut=1), "incomplet"), ("importRaw", opaque, "lisible"),
+            ("importRaw", glb({"meshes": [{}], "buffers": [{"uri": "a.bin"}]}), "a.bin"),
+            ("importHero", good, "brut.glb"), ("importHero", picture("RGBA", (0, 0, 0, 0)), "transparente"),
+        ):
+            self.assertIn(reason, self.order(order, coffre, file=file, description="")["error"])
+        self.assertEqual((card(coffre), [p.name for p in coffre.iterdir()]), (before, ["objet.json"]))
+        self.assertEqual(self.order("importRaw", coffre, file=good), {})
+        self.assertEqual((self.state(coffre)[0], self.shown(coffre)["run"]["raw"]["name"], self.shown(coffre)["steps"][1]["status"]), ("draft", "brut.glb", "done"))
+        self.assertEqual(self.get(self.shown(coffre)["run"]["raw"]["url"])[:4], b"glTF")
+        self.assertEqual(self.order("importHero", coffre, file=cut, description=" un coffre "), {})
+        shown = self.shown(coffre)
+        self.assertEqual((self.state(coffre)[0], shown["steps"][2]["status"], shown["steps"][0]["summary"], shown["description"]), ("ready", "ready", "Image importée", "un coffre"))
+        with Image.open(coffre / "hero_cut.png") as kept, Image.open(coffre / "hero.png") as white:
+            self.assertEqual((kept.getpixel((0, 0))[3], white.mode, white.getpixel((0, 0)), white.getpixel((15, 15))), (0, "RGB", (255, 255, 255), (255, 0, 0)))
+        self.assertFalse(server.queue.jobs)
+        self.order("start", coffre, step=2)
+        self.wait(lambda: self.question(coffre) == "front")  # ni détourage ni Colab
+
+        # Sur un objet avancé : les propositions restent, la suite est archivée, et l'image importée se rechoisit.
+        [epee] = self.create("Épée")
+        self.order("settings", epee, changes={"count": 2})
+        (epee / "vite").touch()
+        self.order("start", epee, step=0)
+        self.wait(lambda: self.question(epee) == "hero")
+        self.order("hero", epee, number=1)
+        self.wait(lambda: self.question(epee) == "drive")
+        self.order("drive", epee)
+        self.wait(lambda: self.question(epee) == "front")
+        self.assertEqual(self.order("importHero", epee, file=opaque, description=""), {})
+        self.assertEqual((self.state(epee), self.shown(epee)["run"]["hero"], card(epee)["description"]), (("ready", None), 3, "un objet, Épée"))
+        self.assertEqual({p.name for p in (epee / "archives/reprise_01").iterdir()}, {"trellis", "drive.json", "views", "hero.png", "hero_cut.png", "reglages.json"})
+        self.assertEqual([(h["name"], h["series"]) for h in self.shown(epee)["heroes"]][2], ("Mon héros", 2))
+        self.order("start", epee, step=0)
+        self.wait(lambda: self.question(epee) == "drive")  # détouré, puis Auto
+        self.assertEqual(self.order("series", epee, description="x", mode="ideas", model="Nano Banana 3", count=2, references=[]).keys(), {"error"})
+        self.order("stop", epee)
+        self.order("series", epee, description="une autre épée", mode="ideas", model="Nano Banana 3", count=2, references=[])
+        self.wait(lambda: len(self.shown(epee)["heroes"]) == 5)
+        self.assertEqual([h["name"] for h in self.shown(epee)["heroes"]][3:], ["Idée <b>4</b>", "Idée <b>5</b>"])
+        self.assertIsNone(origin(epee)["image_model"])
+
     def test_auto(self):
         """Une étape sans Auto attend, même coupé pendant celle d'avant. Le réactiver ne lance rien, et l'étape demandée part toujours."""
         [asset] = self.create("Coffre")
@@ -887,7 +954,7 @@ class Serveur(unittest.TestCase):
             page.press("[name=count]", "Tab")
             page.click("[data-a=auto-1]")
             expect(page.locator("[data-a=auto-1]")).to_have_attribute("aria-checked", "false")
-            for hidden in ("trash", "importHero"):  # pas encore côté serveur
+            for hidden in ("trash", "discard"):  # pas encore côté serveur
                 self.assertEqual(page.locator(f"[data-a={hidden}]").count(), 0)
             page.click(f"[data-a=select-{epee.name}]")
             expect(page.locator("h1")).to_have_text("Épée")

@@ -1,5 +1,6 @@
 """Le serveur de l'interface, sur cette machine seulement : il montre l'état des objets et pilote la pipeline."""
 
+import base64
 import errno
 import io
 import json
@@ -27,7 +28,7 @@ from snapshot import live, media, snapshot
 from state import card, hero_ready, origin, pending, title
 from steps import clay, pick, pick_views, rebuild, trellis
 
-MAX_BODY = 500_000_000  # les images de référence
+MAX_BODY = 500_000_000  # les images de référence, ou un GLB importé
 queue = Queue()
 
 
@@ -242,6 +243,34 @@ def _abandon(asset: Path, _content: dict) -> None:
     projects.update(asset, failed=None)
 
 
+def _import_hero(asset: Path, content: dict) -> None:
+    """Le héros précédent et sa suite sont archivés ; un brut importé avant lui est gardé. Rien ne démarre."""
+    name, data, _ = projects.image_from(content["file"])
+    image, description = pick.read_import(data), content["description"].strip()
+    _forget_hero(asset)
+    pick.keep(asset, pick.add_import(asset, image, name, description))
+    _take_request(asset)
+    _imported(asset)
+
+
+def _import_raw(asset: Path, content: dict) -> None:
+    """L'ancien brut et sa suite sont archivés. Rien ne démarre."""
+    data = base64.b64decode(content["file"]["url"].partition(",")[2])
+    trellis.check_import(data)
+    _free(asset)
+    pipeline.set_aside(asset, 1)
+    trellis.save_import(asset, str(content["file"]["name"]), data)
+    _imported(asset)
+
+
+def _imported(asset: Path) -> None:
+    """D'autres résultats, et plus rien en attente : l'utilisateur lancera la suite lui-même."""
+    if asset.name in queue.waiting():
+        queue.remove(asset)
+    _new_version(asset)
+    projects.update(asset, run=card(asset)["run"] + 1)
+
+
 def _forget_hero(asset: Path) -> None:
     """S'il était déjà choisi, tout ce qui en dépend est archivé, puis refait."""
     _free(asset)
@@ -280,6 +309,7 @@ ASSET_ACTIONS = {
     "settings": lambda asset, content: settings.write(asset, content["changes"]),
     "auto": lambda asset, content: _auto(asset, content["step"], content["enabled"]),
     "start": _start, "resume": _resume, "rerun": _rerun, "restart": _restart, "duplicate": _duplicate, "variants": _variants,
+    "importHero": _import_hero, "importRaw": _import_raw,
     "stop": _stop,
     "hero": _hero, "series": _series, "abandon": _abandon,
     "drive": _drive, "front": _front, "views": _views,

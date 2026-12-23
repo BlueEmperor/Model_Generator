@@ -24,7 +24,7 @@ SCHEMA = {
 
 def done(asset: Path) -> bool:
     asked = pending(asset)
-    if asked and asked["mode"] == "direct":  # le texte de l'utilisateur part tel quel
+    if asked and asked["mode"] != "ideas":  # le texte de l'utilisateur part tel quel, ou l'image est importée
         return True
     return _missing(asset, asked) <= 0 if asked else hero_ready(asset)  # ni demande ni héros : un brouillon
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import shutil
+import struct
 import subprocess
 from itertools import groupby
 from pathlib import Path
@@ -21,8 +22,34 @@ def done(asset: Path) -> bool:
 
 
 def raw_glb(asset: Path) -> Path | None:
-    # trellis2_1024/, ou trellis2_512/ après un manque de mémoire
+    # trellis2_1024/, trellis2_512/ après un manque de mémoire, ou import/
     return min(asset.glob("trellis/*/raw.glb"), default=None)
+
+
+def check_import(content: bytes) -> None:
+    """ValueError si ce n'est pas un GLB complet, qui se suffit à lui-même et contient un modèle."""
+    try:
+        magic, version, size, length, kind = struct.unpack_from("<4sIII4s", content)
+        if (magic, version, size, kind) != (b"glTF", 2, len(content), b"JSON"):
+            raise ValueError
+        model = json.loads(content[20:20 + length])
+        outside = [one["uri"] for one in model.get("buffers", []) + model.get("images", []) if not one.get("uri", "data:").startswith("data:")]
+    except (struct.error, ValueError, AttributeError, TypeError):
+        raise ValueError("Ce fichier n'est pas un GLB lisible, ou il est incomplet.") from None
+    if outside:
+        raise ValueError(f"Ce GLB dépend d'un autre fichier, « {outside[0]} ». Exporte-le avec tout dedans.")
+    if not model.get("meshes"):
+        raise ValueError("Ce GLB ne contient aucun modèle.")
+
+
+def save_import(asset: Path, name: str, content: bytes) -> None:
+    """Ce GLB tient lieu de brut. L'ancien doit déjà être archivé."""
+    partial = asset / "trellis.tmp"
+    shutil.rmtree(partial, ignore_errors=True)
+    (partial / "import").mkdir(parents=True)
+    (partial / "import" / "raw.glb").write_bytes(content)
+    save_json({"imported": name}, partial / "import" / "result.json")
+    partial.rename(asset / "trellis")
 
 
 def run(assets: list[Path]) -> None:

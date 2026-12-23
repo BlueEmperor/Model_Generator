@@ -216,7 +216,7 @@ async function saveSettings(changes,redraw=true){
 }
 /** Ce que Reprendre ne change plus : la demande partie au premier départ, et la taille des rendus déjà orientés. */
 function frozen(i){
- const {series,run,used,steps}=data.asset,asked=series.at(-1)
+ const {series,run,used,steps}=data.asset,asked=series.findLast(s=>!s.file)
  if(DEMO||revision||!['queued','stopped','error'].includes(steps[i].status))return {}
  return [asked?{mode:asked.mode,model:asked.model,count:asked.count}:{},{},run.front?{clay:used.clay}:{},{}][i]
 }
@@ -239,8 +239,8 @@ function machineForm(){
  popup('Réglages de la machine',`<div class="inline">${SERVICES.map(field).join('')}</div>${footer(toggle('notifications','Notifications',data.machine.notifications),btn('close','Check','Terminé','primary'))}`,'machine')
 }
 /** Ce qui sera archivé à partir de `step`, puis ce qui repartira seul. `keep` : rien n’est archivé, un brut importé reste.
- `images` : les propositions, archivées aussi ou gardées. */
-function consequences(step,keep=false,images=true){
+ `images` : les propositions, archivées aussi ou gardées. `launch` : faux si rien ne démarre avant un clic. */
+function consequences(step,{keep=false,images=true,launch=true}={}){
  const a=data.asset
  const affected=keep?[]:a.steps.slice(step).filter(s=>!['blocked','draft','ready','queued'].includes(s.status))
  const next=[]
@@ -251,7 +251,7 @@ function consequences(step,keep=false,images=true){
  }
  return `<div class="affected"><b>Résultats à archiver</b><p>${affected.map(s=>safe(s.name)).join(' · ')||'Aucun'}</p>
  <p>${[images?'Images et détourage':'Héros et détourage','Brut GLB','Vues et grilles','Passes et modèle'].slice(step,step+affected.length).join(' · ')}</p>
- <p>Relance automatique après validation · ${safe(next.join(' → ')||'Aucune')}</p>
+ <p>${launch?'Relance automatique après validation · '+safe(next.join(' → ')||'Aucune'):'Rien ne démarre : tu lanceras la suite toi-même.'}</p>
  ${busy(a)?'<p>Le travail en cours sur cet objet sera interrompu.</p>':''}</div>`
 }
 function revisionForm(){

@@ -158,6 +158,12 @@ function finish(a,i){
  if(a.auto[next])start(a)
  if(runStatus(a)==='queued')data.queue.unshift(data.queue.pop()) // déjà commencé : devant les autres
 }
+/** Le résultat de cette étape vient d’un fichier : la suite est prête, mais rien ne démarre. */
+function settle(a,i){
+ stage(a,i,'done')
+ const next=liveStep(a)
+ if(next>i)stage(a,next,'ready')
+}
 function compute(a,i,op){
  stage(a,i,'running',op)
  if(i===0)later(a,()=>finish(a,0),1200)
@@ -190,7 +196,7 @@ function start(a){
  a.run.id++
  log(a,'Démarrage · '+a.steps[i].name)
  if(i===0){
-   if(a.run.hero)return a.series.some(s=>s.cut&&s.file===imported(0,a))?finish(a,0):compute(a,0,3)
+   if(a.run.hero)return compute(a,0,3)
    stage(a,0,'running')
    later(a,()=>{addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},1500)
  }else if(i===1)stage(a,1,'waiting',2,'drive')
@@ -230,7 +236,7 @@ function retain(a,number){
  a.run.hero=number
  a.run.imageModel=series.model??null
  a.thumb=hero.image
- a.description=series.description
+ a.description=series.description||a.description
  a.references=series.references.slice()
  stage(a,0,'ready',3)
 }
@@ -355,7 +361,7 @@ const replies={
   data.asset=group
  },
  // importHero : file = { name, url } vérifié par la page, cut vrai si l’image est déjà détourée, description pour les vues.
- // Le héros précédent et sa suite sont archivés. Un brut importé avant lui est gardé.
+ // Le héros précédent et sa suite sont archivés. Un brut importé avant lui est gardé. Rien ne démarre.
  importHero(a,{file,cut,description}){
   if(a.run.hero)resetFrom(a,0)
   else if(runStatus(a)==='queued')unqueue(a)
@@ -363,15 +369,14 @@ const replies={
   a.series.push({id,mode:'import',file,cut,description,references:[],count:1})
   a.heroes.push({number,name:file.name.replace(/\.\w+$/,''),image:'h'+number,series:id})
   a.media['h'+number]=file.url
-  a.run.imageModel=null
   retain(a,number)
-  start(a)
+  if(cut)settle(a,0)
  },
- // importRaw : file = { name, url } vérifié par la page. L’ancien brut et sa suite sont archivés.
+ // importRaw : file = { name, url } vérifié par la page. L’ancien brut et sa suite sont archivés. Rien ne démarre.
  importRaw(a,{file}){
   resetFrom(a,1)
   a.run.raw=file
-  finish(a,1)
+  settle(a,1)
  },
  // front : view est la clé du rendu d’argile.
  front(a,{view}){a.run.front=view;start(a)},

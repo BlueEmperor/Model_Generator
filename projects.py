@@ -186,7 +186,7 @@ def project_of(asset: Path) -> str:
 
 def create_assets(root: Path, wanted: list[dict], values: dict) -> list[Path]:
     """Un brouillon par {"name", "references"}, avec les réglages `values`. Rien n'est écrit si une image est refusée."""
-    ready = [(title_from(one["name"]), [_image(reference) for reference in one.get("references", [])]) for one in wanted]
+    ready = [(title_from(one["name"]), [image_from(reference) for reference in one.get("references", [])]) for one in wanted]
     if not ready:
         raise ValueError("Aucun objet à créer.")
     return [_create_asset(root, title, references, values) for title, references in ready]
@@ -266,7 +266,7 @@ def edit(asset: Path, changes: dict) -> None:
 def save_references(asset: Path, wanted: list[dict]) -> list[dict]:
     """Les images que la page envoie, ou celles qu'elle tient de ce serveur."""
     kept = {f"ref-{path.name}": path.name for path in (asset / "refs").glob("*")}
-    images = [kept.get(_key_of(asset, one["url"])) or _image(one) for one in wanted]  # tout est vérifié avant d'écrire
+    images = [kept.get(_key_of(asset, one["url"])) or image_from(one) for one in wanted]  # tout est vérifié avant d'écrire
     return [
         {"name": str(one["name"]), "file": image} if isinstance(image, str) else _save(asset, *image)
         for one, image in zip(wanted, images)
@@ -279,13 +279,14 @@ def _key_of(asset: Path, url: str) -> str | None:
     return parts[2] if len(parts) == 3 and parts[:2] == ["files", asset.name] else None
 
 
-def _image(reference: dict) -> tuple[str, bytes, str]:
+def image_from(reference: dict) -> tuple[str, bytes, str]:
+    """Le nom, le contenu et l'extension d'une image envoyée par la page : {"name", "url"}."""
     try:
         content = base64.b64decode(reference["url"].partition(",")[2])
         with Image.open(io.BytesIO(content)) as image:
             return str(reference["name"]), content, REFERENCE_TYPES[image.format]
     except (OSError, KeyError, ValueError):
-        raise ValueError("Une des références n'est pas une image PNG, JPG ou WebP.") from None
+        raise ValueError(f"« {reference.get('name')} » n'est pas une image PNG, JPG ou WebP.") from None
 
 
 def _save(asset: Path, name: str, content: bytes, extension: str) -> dict:
