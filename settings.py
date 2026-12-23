@@ -23,7 +23,7 @@ USED = {
     "trellis": ["COLAB_GPUS", "TRELLIS"],
     "clay": ["CLAY_SIZE"],
     "views": ["IMAGE_MODEL"],
-    "pick_views": ["VIEW_MIN_IOU"],
+    "pick_views": ["VIEW_MIN_IOU", "AUTO_VIEWS"],
     "rebuild": ["AGENT", "AGENT_MODEL", "AGENT_EFFORT"],
 }
 
@@ -74,7 +74,7 @@ def started(asset: Path, step: str) -> None:
     if values:
         with projects.writing:
             projects.update(asset, used=card(asset).get("used", {}) | values)
-            _save(values)
+            _save({name: value for name, value in values.items() if name != "AUTO_VIEWS"})  # un accord donné pour cet objet seulement
 
 
 def write_machine(changes: dict) -> None:
@@ -182,6 +182,7 @@ FIELDS = {
     "quality": ("pipeline_type", _choice(QUALITIES)),
     "clay": ("CLAY_SIZE", _choice(PIXELS, int)),
     "iou": ("VIEW_MIN_IOU", _number(0, 1, float)),
+    "autoViews": ("AUTO_VIEWS", _switch),
     "agent": ("AGENT", lambda value: {label: key for key, label in AGENTS.items()}[value]),
     "agentModel": ("AGENT_MODEL", str),  # vérifiés ensemble dans `_converted`
     "effort": ("AGENT_EFFORT", str),

@@ -16,14 +16,14 @@ Ensuite il enchaîne les étapes tout seul. Si une étape a déjà été faite s
 
 - **Les idées** : le CLI **Antigravity** de Google (un modèle de texte Gemini, sur le quota Google AI Pro) invente plusieurs idées pour l'objet : un titre, une courte description, une palette de couleurs.
 - **Les images** : un **Chrome** piloté automatiquement ouvre **Google Flow**. L'agent de Flow dessine une image par idée avec **Nano Banana 3**, toutes générées en même temps, chacune dans sa session. Les prompts visent une image facile à passer en 3D : vue de trois quarts, fond blanc, lumière plate sans ombres, matériaux mats, grandes formes lisibles, style « hard surface » (panneaux plans, arêtes chanfreinées).
-- **Le choix** : une galerie s'ouvre et tu choisis ton image préférée, ou tu redemandes une série avec un autre texte, d'autres références ou un autre modèle. Les séries d'avant restent.
+- **Le choix** : une galerie s'ouvre et tu choisis ton image préférée, ou tu redemandes une série avec un autre texte, d'autres références ou un autre modèle. Les séries d'avant restent. Cocher plusieurs images crée autant d'objets indépendants. Tu peux aussi écrire toi-même le texte envoyé à Flow, sans passer par Gemini, ou importer ton propre héros.
 - **Le détourage** : **BiRefNet**, un modèle de détourage qui tourne sur la carte graphique, enlève le fond de l'image choisie.
 
 ## 2. Le brut 3D
 
 - Les héros partent sur **Google Drive** grâce à **rclone**.
 - Un notebook tourne sur un **GPU Colab** (une L4 ou une A100) avec **TRELLIS.2**, un modèle qui transforme une image en maillage 3D texturé (environ 1 million de faces, texture 4K).
-- Le résultat revient automatiquement sur la machine.
+- Le résultat revient automatiquement sur la machine. Si tu as déjà un modèle, tu peux importer son GLB à la place.
 
 Ce brut donne de **bonnes proportions**, mais ses détails sont flous ou faux. Il sert de base de forme, pas de modèle final.
 
@@ -31,7 +31,7 @@ Ce brut donne de **bonnes proportions**, mais ses détails sont flous ou faux. I
 
 - **Blender** rend le brut en gris neutre (« argile »), en vue orthographique, sous ses 6 faces : avant, arrière, côtés, dessus, dessous. Si TRELLIS a mal orienté l'objet, on lui indique où est vraiment l'avant.
 - Chaque rendu repart dans **Flow** avec le héros en référence. Flow le repeint en gardant la forme du rendu et en reprenant les couleurs et les détails du héros. L'arrière et le dessous, invisibles sur le héros, sont redessinés : Flow ne garde que le contour.
-- Une galerie fait choisir chaque vue. Elle prévient si Flow a trop déformé la silhouette.
+- Une galerie fait choisir chaque vue. Elle prévient si Flow a trop déformé la silhouette. Tu peux aussi laisser passer seules six vues conformes : une seule absente ou trop déformée, et la page te demande.
 - Pour finir, chaque vue reçoit une **grille graduée** : on y lit directement la position et la taille de chaque détail.
 
 ## 4. La reconstruction

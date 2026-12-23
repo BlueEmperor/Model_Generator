@@ -284,7 +284,7 @@ def _score(clay_file: Path, painted_file: Path) -> float | None:
 
 @lru_cache(maxsize=1000)
 def _cached_score(clay_file: Path, _clay_time: int, painted_file: Path, _painted_time: int) -> float:
-    return round(float(pick_views.silhouette_iou(clay_file, painted_file)), 3)
+    return pick_views.score(clay_file, painted_file)
 
 
 def _passes(asset: Path) -> list[dict]:

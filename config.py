@@ -44,6 +44,7 @@ TRELLIS = {  # réglages envoyés au notebook dans job.json
 BLENDER = "blender"
 CLAY_SIZE = 2048  # côté des rendus argile, en pixels : la taille des images de Nano Banana 3
 VIEW_MIN_IOU = 0.95  # silhouette repeinte / rendu argile : une bonne vue dépasse 0,97, une vue déformée tombe vers 0,86
+AUTO_VIEWS = False  # accepter seul les six vues si toutes atteignent ce seuil ; un nouvel objet repart toujours sans
 
 # --- Étape 4 : reconstruction (un agent écrit le script Blender) ---
 AGENT = "codex"  # une clé de AGENTS

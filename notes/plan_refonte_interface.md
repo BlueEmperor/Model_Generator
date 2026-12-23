@@ -281,16 +281,16 @@ Chaque lot doit aboutir à un parcours utilisable et testable. Les fonctionnalit
 - **Lot 1 fait** : `projects.py`, `migrate.py`, réglages par objet, clés Drive. Le fonctionnement est dans `notes/avancement.md`.
 - **Lot 2 fait** : la vraie page pilote le serveur, Auto est respecté. Le fonctionnement est dans `notes/avancement.md`.
 - **Lot 3 fait** : `jobs.py`, questions et échecs gardés dans `objet.json`, Suivi branché. Le fonctionnement est dans `notes/avancement.md`.
+- **Lot 4 fait** : séries, prompt direct, variantes, imports, validation automatique des vues, duplication depuis une étape. Le fonctionnement est dans `notes/avancement.md`. Il reste à l'essayer avec les vrais outils.
 - **Lot 6 commencé** : une limite par outil (`TOOLS`, `PARALLEL`), voir `notes/avancement.md`. Restent les lots Colab à plusieurs objets, Flow et l'agent à 3 après essai réel, et la récupération après panne.
-- **Prochain : lot 4.** Prompt direct, séries, variantes, imports, validation automatique des vues, duplication. Lire d'abord les « Points ouverts » de `notes/avancement.md`.
-- **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `hero`, `drive`, `front`, `views`, `enqueue`, `move`, `dequeue` et `continue`. Il vérifie `project`, `asset` et `run`.
+- **Prochain : lot 5.** Corbeille, nettoyage Drive, stockage, restauration, duplication depuis une passe, comparaison de deux objets. Lire d'abord les « Points ouverts » de `notes/avancement.md`.
+- **Contrat** : la forme des données est dans `interface/data.js`, chaque action et son contenu dans `replies` de `interface/demo.js`. Le serveur les suit déjà pour `select`, `project`, `open`, `create`, `edit`, `settings`, `machine`, `auto`, `start`, `stop`, `resume`, `rerun`, `restart`, `duplicate` (depuis une étape), `hero`, `series`, `abandon`, `variants`, `importHero`, `importRaw`, `drive`, `front`, `views`, `enqueue`, `move`, `dequeue` et `continue`. Il vérifie `project`, `asset` et `run`.
 - **Écarts à connaître pour la suite** :
   - `data.assets` ne contient que des résumés, sauf pour l'objet affiché, dont `live.js` remet le détail dans la liste. Comparer deux objets (lot 5) demandera un second détail au serveur.
-  - `autoViews` est refusé comme réglage jusqu'à sa partie du lot 4.
   - Aucun ordre ne touche au travail d'un autre objet : le nouveau attend dans la file si son outil est occupé.
   - `trash` et `duplicate` depuis une passe n'existent pas encore côté serveur. Leurs boutons sont cachés par `LATER` (`interface/live.js`).
   - Le modèle et le nombre d'images sont figés au premier départ : après un arrêt, la page les montre verrouillés. « Modifier et recommencer » les change.
-- **Déjà fait dans la démo, à brancher seulement** : caméras liées dans le visualiseur, variantes, imports du héros et du GLB, règle du seuil de silhouette.
+- **Déjà fait dans la démo, à brancher seulement** : caméras liées dans le visualiseur.
 - **Images** : la démo prête les rendus du Robot guerrier aux autres objets. Le serveur donne à chaque objet ses propres adresses (`media`), vérifié avec deux objets.
 - Les cases de ce plan ne sont pas cochées une par une : l'état des lots est ici.
 - Ne pas lancer Flow, Colab ou un agent sans l’accord de l’utilisateur : ils consomment ses quotas. Ne jamais modifier `assets/` : la migration travaille sur une copie.

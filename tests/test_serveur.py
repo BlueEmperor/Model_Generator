@@ -898,6 +898,110 @@ class Serveur(unittest.TestCase):
             (asset / file).write_text(file)
             self.assertEqual(self.get(f"model/{asset.name}{path}").decode(), file)
 
+    def test_page_variantes(self):
+        """Dans la vraie page : trois variantes de deux séries lancées séparément, un héros et un GLB importés, des vues validées seules, une copie."""
+        robot = (config.ROOT / "interface/media/robot.js").read_text().split('"')[1]
+        (self.folder / "brut.glb").write_bytes(base64.b64decode(robot))
+        image = Image.new("RGBA", (64, 64))
+        image.paste("blue", (16, 16, 48, 48))
+        image.save(self.folder / "détouré.png")
+        [coffre] = self.create("Coffre")
+        self.order("settings", coffre, changes={"count": 4})
+        root = coffre.parent
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(15_000)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(self.url)
+
+            def state(name, status):
+                page.wait_for_function("([name, status]) => data.assets.some(a => a.name === name && runStatus(a) === status)", arg=[name, status], timeout=15_000)
+
+            def show(name):
+                page.evaluate("name => selectObject(data.assets.find(a => a.name === name && !a.group).slug)", name)
+                expect(page.locator("h1")).to_have_text(name)
+
+            # Deux séries, la seconde en prompt direct, puis une image de la première et deux de la seconde.
+            page.click("[data-a=start-0]")
+            state("Coffre", "waiting")
+            page.click(".live [data-a=answer]")
+            page.click("dialog [data-a=series]")
+            page.fill("dialog [name=description]", "a red chest, white background")
+            page.click("dialog [data-a=choose-mode-1]")
+            page.click("dialog .primary")
+            page.wait_for_function("data.asset.heroes.length === 6")
+            state("Coffre", "waiting")
+            page.click(".live [data-a=answer]")
+            expect(page.locator("dialog")).to_contain_text("Série 02 · Prompt direct")
+            for number in (1, 5, 6):
+                page.click(f"dialog [data-a=pick-{number}]")
+            page.click("dialog [data-a=keep]")
+            for n, name in enumerate(("Bois", "Fer", "Or")):
+                page.locator("dialog [name=title]").nth(n).fill(name)
+            page.click("dialog .primary")
+            expect(page.locator("main")).to_contain_text("Groupe de variantes")
+            self.assertFalse({a.name for a in projects.assets_in(root.parent)[1:]} & server.queue.jobs.keys())
+
+            # Lancées séparément. Les vues conformes de Bois passent seules, celles de Fer attendent.
+            for name in ("Bois", "Fer"):
+                asset = next(a for a in projects.assets_in(root.parent) if card(a)["title"] == name)
+                (asset / "vite").touch()
+                show(name)
+                if name == "Bois":
+                    page.click("[data-a=expand-2] >> nth=0")
+                    page.click("[data-a=settings-2]")
+                    page.click("[data-a=validate]")
+                    expect(page.locator("[data-a=validate]")).to_have_attribute("aria-checked", "true")
+                page.click("[data-a=start-0]")
+                expect(page.locator("#step1.live .pill")).to_have_text("À valider")
+                page.click(".live [data-a=answer]")
+                page.click("dialog [data-a=reply-drive]")
+                expect(page.locator("#step2.live .pill")).to_have_text("À valider")
+                page.click(".live [data-a=answer]")
+                page.click("dialog [data-a=front]")
+                if name == "Bois":
+                    state(name, "done")
+            self.wait(lambda: self.question(asset) == "views")
+            self.assertEqual(page.evaluate("data.assets.find(a => a.name === 'Or').steps[0].status"), "ready")
+
+            # Dupliquer depuis la reconstruction : la copie attend, l'original ne change pas.
+            show("Bois")
+            page.click("h1 ~ [data-a^=manage]")
+            page.click("dialog [data-a=duplicate]")
+            page.click("dialog [data-a=copyStep-3]")
+            expect(page.locator("h1")).to_have_text("Bois · copie")
+            expect(page.locator("#step3.live .pill")).to_have_text("Prête")
+            page.click("[data-a=start-3]")
+            state("Bois · copie", "done")
+
+            # Importer un GLB puis un héros déjà détouré : vérifiés, montrés, et rien ne démarre.
+            show("Or")
+            page.click("[data-a=stepMenu-1]")
+            page.click("dialog [data-a=importRaw]")
+            page.set_input_files("#importFile", self.folder / "brut.glb")
+            page.wait_for_selector("#importPreview canvas")
+            expect(page.locator("dialog")).to_contain_text("Rien ne démarre")
+            page.click("dialog .primary")
+            page.click("[data-a=stepMenu-0]")
+            page.click("dialog [data-a=importHero]")
+            page.set_input_files("#importFile", self.folder / "détouré.png")
+            expect(page.locator("#importNote")).to_contain_text("Déjà détourée")
+            page.click("dialog .primary")
+            page.wait_for_function("data.asset.heroes.some(h => h.name === 'détouré')")
+            self.assertEqual(page.evaluate("data.asset.steps.map(s => s.status)"), ["done", "ready", "blocked", "blocked"])  # l'ancien brut dépendait de l'ancien héros
+            page.click("[data-a=stepMenu-1]")
+            page.click("dialog [data-a=importRaw]")
+            page.set_input_files("#importFile", self.folder / "brut.glb")
+            page.click("dialog .primary:enabled")
+            expect(page.locator("#step2.live .pill")).to_have_text("Prête")
+            page.click("[data-a=expand-1] >> nth=0")
+            page.click("#step1 [data-a=rawModel]")
+            page.wait_for_selector("dialog .model canvas")
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_page(self):
         """Dans un vrai Chrome : préparer, fermer, rouvrir, exécuter, arrêter et reprendre un objet, sans toucher aux autres."""
         reference = self.folder / "ref.png"

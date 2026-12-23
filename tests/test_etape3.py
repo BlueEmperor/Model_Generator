@@ -79,8 +79,10 @@ class Etape3(unittest.TestCase):
         self.assertEqual(self.painted, list(reversed(views.CAMERAS)))
         kept = dict.fromkeys(pick_views.VIEWS, 0)
         self.step(pick_views, asks=True)
-        # Vue oubliée redemandée même si la page ne le dit pas, essai inexistant refusé, dos repeint une seule fois, puis premier dos gardé.
-        again = pick_views.choose(self.asset, kept, ["back"])
+        # Vue oubliée jamais repeinte d'office, essai inexistant refusé, dos repeint une seule fois, puis premier dos gardé.
+        with self.assertRaisesRegex(ValueError, "aucun essai"):
+            pick_views.choose(self.asset, kept, ["back"])
+        again = pick_views.choose(self.asset, kept, ["back", "top"])
         self.assertEqual(again["redo"], {"back": 1, "top": 0})
         for _ in range(2):  # la seconde fois : coupée juste après la peinture, puis reprise
             self.step(pick_views, asks=True, name="views", **again)
@@ -106,6 +108,32 @@ class Etape3(unittest.TestCase):
         self.step(clay, asks=True)
         self.step(clay, name="front", view="back")
         self.assertFalse(views.done(self.asset) or pick_views.done(self.asset))
+
+    def test_validation_automatique(self):
+        """Six vues au seuil, égalité comprise, passent seules. Une seule absente ou sous le seuil : tout attend, sans repeinte."""
+        self.step(clay, asks=True)
+        self.step(clay, name="front", view="front")
+        self.step(views)  # Flow oublie le dessus
+        scores = dict.fromkeys(pick_views.VIEWS, 0.95)
+
+        def run(asks, auto=True, **answer):
+            (self.asset / "objet.json").write_text(json.dumps({"settings": {"AUTO_VIEWS": auto, "VIEW_MIN_IOU": 0.95}, "answer": answer}))
+            with self.assertRaises(link.Waiting) if asks else nullcontext():
+                pick_views.run([self.asset])
+            self.assertEqual(pick_views.done(self.asset), not asks)
+
+        with patch.object(pick_views, "score", lambda _clay, painted: scores[painted.stem.rpartition("_")[0]]):
+            run(asks=True)
+            self.assertEqual(len(self.painted), 6)
+            views.paint({self.asset: ["top"]})
+            scores["left"] = 0.949
+            run(asks=True)
+            self.assertEqual(len(self.painted), 7)
+            scores["left"] = 0.95
+            run(asks=True, auto=False)
+            # Après une repeinte demandée, l'essai gardé par l'utilisateur est celui qui est validé.
+            run(asks=False, name="views", kept={"front": 0}, redo={"back": 1})
+        self.assertEqual((self.painted[7:], len(views.attempts(self.asset, "back"))), (["back"], 2))
 
     def test_objet_sans_brut(self):
         (self.asset / "trellis" / "trellis2_1024" / "raw.glb").unlink()
