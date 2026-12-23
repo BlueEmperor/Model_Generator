@@ -122,11 +122,13 @@ def open_folder(path: str | Path, copy: str | None = None) -> dict:
         raise ValueError(f"« {root} » n'est pas modifiable.")
     with writing:
         other = known().get(id)
-        if other and _is(other, id) and not other.samefile(root):  # le même dossier, vu par un lien, n'est pas une copie
-            if copy == "clone":
-                id = _clone(root)
-            elif copy != "attach":
-                return {"copy": str(other)}
+        twin = other and _is(other, id) and not other.samefile(root)  # le même dossier, vu par un lien, n'est pas une copie
+        if twin and copy not in ("clone", "attach"):
+            return {"copy": str(other)}
+        if other and (output := Path(read(root).get("output") or "")).is_relative_to(other):  # un dossier de sortie dans le projet le suit
+            update_project(root, output=str(root / output.relative_to(other)))
+        if twin and copy == "clone":
+            id = _clone(root)
         saved = load_json(config.PROJECTS_FILE)
         save_json(saved | {"projects": saved.get("projects", {}) | {id: str(root)}, "project": id, "asset": ""}, config.PROJECTS_FILE)
     return {"project": id}
@@ -177,8 +179,6 @@ def relocate(root: Path, target: Path) -> None:
         shutil.copytree(root, partial, symlinks=True)
         if (files := contents(root)) != contents(partial):
             raise RuntimeError("La copie diffère de l'original : le projet n'a pas bougé.")
-        if (output := Path(read(partial).get("output") or "/")).is_relative_to(root):  # un dossier de sortie dans le projet le suit
-            update_project(partial, output=str(target / output.relative_to(root)))
         partial.rename(target)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)

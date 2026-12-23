@@ -65,6 +65,7 @@ class Projets(Base):
         (forge, forge_root), (ruins, ruins_root) = self.project("Forge"), self.project("Été à Rome")
         first, second = self.asset(forge_root, color="red"), self.asset(ruins_root, color="blue")
         self.assertNotEqual(first.name, second.name)
+        projects.update_project(forge_root, output=str(forge_root / "Modèles"))
         urls = [self.seen(slug=a.name)["asset"]["media"]["hero"] for a in (first, second)]
         self.assertNotEqual(*urls)
         self.assertIn(first.name, urls[0])
@@ -76,6 +77,7 @@ class Projets(Base):
         self.assertEqual({p["id"]: p["missing"] for p in data["projects"]}, {forge: True, ruins: False})
         self.assertEqual([a["slug"] for a in data["assets"]], [second.name])  # l'autre projet marche toujours
         self.assertEqual(projects.open_folder(str(moved)), {"project": forge})
+        self.assertEqual(projects.read(moved)["output"], str(moved / "Modèles"))
         self.assertEqual(projects.find(first.name), moved / "objets" / first.name)
         self.assertEqual((moved / "objets" / first.name / "hero_cut.png").read_bytes()[:4], b"\x89PNG")
         with Image.open(projects.find(first.name) / "hero_cut.png") as image:
@@ -90,7 +92,7 @@ class Projets(Base):
         projects.update(child, parent=group.name)
         projects.trash(child, group.name)
         projects.trash(group)
-        projects.update_project(root, drive=["canon-1a2b3c-0011"])
+        projects.update_project(root, drive=["canon-1a2b3c-0011"], output=str(root / "Modèles"))
         twin = self.root / "copie"
         shutil.copytree(root, twin)
         before = config.PROJECTS_FILE.read_text()
@@ -99,6 +101,7 @@ class Projets(Base):
 
         new = projects.open_folder(twin, "clone")["project"]
         self.assertNotEqual(new, forge)
+        self.assertEqual([projects.read(one)["output"] for one in (twin, root)], [str(twin / "Modèles"), str(root / "Modèles")])  # pas chez l'original
         [clone] = projects.assets_in(twin)
         self.assertRegex(clone.name, "^coffre-[0-9a-f]{6}$")
         self.assertNotEqual(clone.name, asset.name)
@@ -117,10 +120,11 @@ class Projets(Base):
         projects.open_folder(broken, "clone")
         self.assertNotEqual(projects.assets_in(broken)[0].name, asset.name)
 
+        projects.update_project(root, output=str(self.root / "Modèles"))
         third = self.root / "autre copie"
         shutil.copytree(root, third)
         self.assertEqual(projects.open_folder(third, "attach"), {"project": forge})
-        self.assertEqual(projects.roots()[forge], third)
+        self.assertEqual((projects.roots()[forge], projects.read(third)["output"]), (third, str(self.root / "Modèles")))  # hors du projet : inchangé
 
     def test_deplacement(self):
         """Copié, comparé, puis ouvert ailleurs. Un échec laisse la source en place, et l'ancien dossier n'est retiré que s'il n'a pas changé."""
