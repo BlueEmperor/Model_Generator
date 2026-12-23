@@ -111,7 +111,7 @@ wheels = [
 ]
 
 [[package]]
-name = "model-generator-v2"
+name = "model-generator"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

@@ -57,6 +57,7 @@ function atelier() {
  <h4>Avis de l’agent</h4>
  ${critiqueSummary()}
  ${run.model ? btn('image-sheet', 'GalleryHorizontal', 'Planche finale', 'border') : ''}
+ ${btn('copyPass', 'Copy', 'Dupliquer depuis cette passe', 'border')}
  ${btn('restart', 'RotateCcw', 'Repartir de cette passe', 'primary')}</aside></div>`
 }
 
@@ -121,10 +122,11 @@ async function showModel(which, file) {
     if (target.isConnected) target.innerHTML = file ? '<p>Aperçu 3D indisponible</p>' : pic(which === 'raw' ? 'raw' : 'r' + (which || data.asset.run.pass)) + '<p>Aperçu 3D indisponible · Rendu fixe</p>'
   }
 }
-async function downloadModel(asset=data.asset) {
+/** `pass` : vide, le modèle livré. */
+async function downloadModel(asset=data.asset,pass='') {
   let model
   try {
-    model = await modelBytes(asset)
+    model = await modelBytes(asset, pass)
   } catch (error) {
     console.error(error)
     notify('Impossible de charger le fichier GLB.')
@@ -132,7 +134,7 @@ async function downloadModel(asset=data.asset) {
   }
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([model], { type: 'model/gltf-binary' }))
-  link.download = asset.name + '.glb'
+  link.download = asset.name + (pass && ' · passe ' + pad(pass)) + '.glb'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
 }
@@ -167,13 +169,17 @@ function linkViews(){
  a.link(linked?b:null)
  b.link(linked?a:null)
 }
+/** Le détail d’un objet, pour le comparer : le serveur n’envoie d’office que celui qui est affiché. */
+const detail=async id=>(await ask('data',{asset:id})).asset
 async function comparison(){
- const choices=data.assets.filter(a=>a.passes?.length&&!a.group&&!a.trashed) // le serveur ne détaille que l’objet affiché
- const three=DEMO&&models&&pair.every(({asset})=>asset.run.model)
+ const choices=data.assets.filter(a=>a.run.pass&&!a.group&&!a.trashed)
+ const three=models
  const sides=pair.map(({asset,pass},i)=>{
   const label=i?'B':'A'
-  const assetPicker=listButton('object'+i,'Objet '+label,asset.slug,choices.map(a=>({value:a.slug,text:displayName(a),hint:project(a.project).name})),id=>{
-    const a=findAsset(id)
+  const assetPicker=listButton('object'+i,'Objet '+label,asset.slug,choices.map(a=>({value:a.slug,text:displayName(a),hint:project(a.project).name})),async id=>{
+    const a=await detail(id).catch(()=>null)
+    if(!dialog.matches('.duo'))return // fermée entre-temps
+    if(a?.slug!==id||!a.run.pass)return notify('Cet objet n’est plus disponible.')
     pair[i]={asset:a,pass:a.run.pass}
     comparison()
   })
@@ -181,20 +187,21 @@ async function comparison(){
   const p=asset.passes[pass-1]
   return `<section><div class="row"><b>${label}</b>${assetPicker}${passPicker}</div>
   <div class="model">${three?'<p>Chargement…</p>':pic('r'+pass,'',asset)}</div>
-  <div class="row measures"><span>v${safe(asset.version)} · ${safe(asset.run.agent??'Agent inconnu')}</span><b>${percent(p.score)}</b><span>${integer(p.triangles)} triangles</span>
+  <div class="row measures"><span>v${safe(asset.version)} · ${safe([asset.run.agent??'Agent inconnu',modelName((asset.used??asset.settings).agentModel)].filter(Boolean).join(' · '))}</span><b>${percent(p.score)}</b><span>${integer(p.triangles)} triangles</span><span>${plural(p.open,'pièce non étanche','pièces non étanches')}</span>
   ${btn('sideMenu-'+i,'More','','border','Actions · '+label+' · '+asset.name+' · passe '+pass)}</div></section>`
  })
- const different=imageURL(pair[0].asset.thumb,pair[0].asset)!==imageURL(pair[1].asset.thumb,pair[1].asset)
- popup('Comparer deux résultats',`<div class="row compareTools">${DEMO?toggle('models','Vue 3D',models):''}${three?toggle('linked','Caméras liées',linked)+btn('recenter','Scan','','border','Recentrer'):''}</div>
+ const different=pair[0].asset.run.reference!==pair[1].asset.run.reference
+ popup('Comparer deux résultats',`<div class="row compareTools">${toggle('models','Vue 3D',models)}${three?toggle('linked','Caméras liées',linked)+btn('recenter','Scan','','border','Recentrer'):''}</div>
  <div class="pair">${sides.join('')}</div>
- <p>${different?'Références différentes. Compare les scores avec prudence. ':''}${three?'Démo · Même GLB des deux côtés. Passe aux rendus pour voir les différences.':DEMO&&models?'GLB indisponible · Comparaison des rendus.':'Comparaison des rendus de chaque passe.'}</p>`,'duo')
+ <p>${different?'Références différentes. Compare les scores avec prudence. ':''}${three?DEMO?'Démo · Même GLB des deux côtés. Passe aux rendus pour voir les différences.':'Même angle et même échelle au départ.':'Comparaison des rendus de chaque passe.'}</p>`,'duo')
  if(!three)return
  const targets=[...$$('.pair .model')]
  try{
   await loadScript('vendor/viewer.js')
-  for(const target of targets){
+  for(const [i,target] of targets.entries()){
+   const model=await modelBytes(pair[i].asset,pair[i].pass)
    if(!target.isConnected)return
-   const view=await window.displayModel(target,await modelBytes())
+   const view=await window.displayModel(target,model)
    if(!target.isConnected){view.dispose();return}
    viewers.push(view)
   }
@@ -203,9 +210,14 @@ async function comparison(){
   if(targets[0].isConnected){
    models=false
    comparison()
-   notify('Vue 3D indisponible. Voici les rendus.')
+   notify('Un des deux GLB est indisponible. Voici les rendus.')
   }
  }
+}
+async function duplicatePass(asset,pass){
+ if(await command('duplicate',{pass},asset))return
+ location.hash='pipeline'
+ notify('Copie créée. Elle attend que tu la démarres.')
 }
 const atelierActions={
  atelier(){dialog.close();location.hash='atelier'},
@@ -229,18 +241,17 @@ const atelierActions={
  sideMenu(i){
   const {asset,pass}=pair[i]
   popup(`${+i?'B':'A'} · ${safe(displayName(asset))} · Passe ${pad(pass)}`,`<div class="files">
-   ${asset.run.model?btn('sideDownload-'+i,'Download',`GLB livré · passe ${pad(asset.run.pass)}`):''}
+   ${btn('sideDownload-'+i,'Download',`Télécharger le GLB de la passe ${pad(pass)}`)}
    ${btn('sideCopy-'+i,'Copy','Dupliquer depuis cette passe')}
    ${btn('sideRestart-'+i,'RotateCcw','Repartir de cette passe')}</div>${footer(btn('backCompare','ArrowLeft','Comparaison','border'))}`)
  },
  backCompare:comparison,
- sideDownload(i){downloadModel(pair[i].asset)},
+ sideDownload(i){downloadModel(pair[i].asset,pair[i].pass)},
  sideCopy(i){
-   const {asset,pass}=pair[i]
    dialog.close()
-   command('duplicate',{pass},asset)
-   location.hash='pipeline'
+   duplicatePass(pair[i].asset,pair[i].pass)
  },
+ copyPass:()=>duplicatePass(data.asset,shownPass),
  async sideRestart(i){
    const {asset,pass}=pair[i]
    if(!await selectObject(asset.slug))return

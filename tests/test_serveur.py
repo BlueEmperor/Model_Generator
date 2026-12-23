@@ -1,4 +1,4 @@
-"""Le serveur et la vraie page, avec une fausse pipeline : uv run python -m unittest tests.test_serveur"""
+"""Le serveur et la vraie page, avec une fausse pipeline : uv run tests/lancer.py serveur"""
 
 import base64
 import io
@@ -34,20 +34,22 @@ from steps import pick_views, trellis
 PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 # La vraie pipeline, avec de fausses étapes : quatre images par série (Flow oublie la 3), puis chaque question à son tour.
 # Le brut calcule 60 s, sauf si le dossier de l'objet contient « vite », « panne », « google_muet » ou « sans_brut ».
-# Avec « lent », le détourage dure 60 s. Avec « deconnecte », Flow attend 60 s une connexion à Google.
+# Avec « google_muet », le GPU n'est pas rendu à la fin. Avec « lent », le détourage et la reconstruction durent 60 s. Avec « deconnecte », Flow attend 60 s une connexion à Google.
 FAKE = '''
 import json, signal, subprocess, sys, time
 from multiprocessing.connection import Connection
 from pathlib import Path
 signal.signal(signal.SIGINT, signal.SIG_DFL)  # comme pipeline.py
 sys.path.insert(0, {root!r})
-import link, pipeline
+import config, link, pipeline
 from PIL import Image, ImageDraw
 from state import load_json, pending
 from services import flow
 from steps import clay, cutout, grid, heroes, ideas, rebuild, trellis, views
 def refused(*_, **__): raise AssertionError("un test ne lance aucun programme")
 signal.signal(signal.SIGINT, signal.default_int_handler)
+config.GPU_FILE = Path(__file__).with_name("gpu_loue")
+sleep = subprocess.Popen(["sleep", "60"])  # un programme de l'étape : il ne doit jamais lui survivre
 subprocess.Popen = refused  # jamais les vrais agy, Flow, Colab ou rclone
 for step in sum(pipeline.STEPS, []):
     if step.__name__ not in ("steps.pick", "steps.clay", "steps.views", "steps.pick_views"):  # celles-ci, avec un faux Blender et un faux Flow
@@ -82,6 +84,14 @@ def cutout_run(assets):
         (a / "hero_cut.png").write_bytes((a / "hero.png").read_bytes())
 
 def trellis_run(assets):
+    config.GPU_FILE.write_text("loué")
+    try:
+        trellis_work(assets)
+    finally:
+        if not (assets[0] / "google_muet").exists():
+            config.GPU_FILE.unlink()
+
+def trellis_work(assets):
     (assets[0] / "drive.json").write_text("{{}}")
     link.task(2)
     link.ask_now("drive", 60, url="https://accounts.google.com/accord")
@@ -89,7 +99,6 @@ def trellis_run(assets):
     if (assets[0] / "panne").exists():
         raise RuntimeError("Panne simulée")
     if (assets[0] / "google_muet").exists():
-        link.hold()
         raise RuntimeError("Google n'a pas répondu")
     if (assets[0] / "sans_brut").exists():
         return link.event("Colab", "Pas de raw.glb", assets[0], "error")
@@ -119,6 +128,8 @@ def grid_run(assets):
 
 def rebuild_run(assets):
     for a in assets:
+        if (a / "lent").exists():
+            time.sleep(60)
         folder = a / "rebuild" / "passes" / "001"
         picture(folder / "render_hero.png", "red")
         (folder / "build.py").touch()
@@ -165,6 +176,9 @@ from pathlib import Path
 import config, jobs, projects, server
 server.webbrowser.open = lambda *_: None
 config.PORT, config.PROJECTS_FILE = 0, Path({known!r})
+config.GPU_FILE = Path({known!r}).with_name("gpu_loue")
+config.GPU_FILE.touch()  # laissé par une coupure
+jobs.colab.release = lambda: config.GPU_FILE.rename(config.GPU_FILE.with_name("verifie"))
 jobs.PIPELINE = [sys.executable, {slow!r}]
 projects.open_folder(Path({asset!r}).parent.parent)
 server.queue = jobs.Queue()
@@ -191,14 +205,16 @@ class Serveur(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        (root / "fausse.py").write_text(FAKE.format(root=str(config.ROOT)))
+        (root / "fausse.py").write_text(FAKE.format(root=str(config.CODE)))
         self.saved = dict(vars(config))  # `settings.write` modifie config
         self.addCleanup(lambda: vars(config).update(self.saved))
-        vars(config).update(AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high")  # pas les réglages de l'utilisateur
+        vars(config).update(AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high", TRELLIS_ON="colab")  # pas les réglages de l'utilisateur
         for target in (
             patch.object(config, "PROJECTS_DIR", root / "projets"),
             patch.object(config, "PROJECTS_FILE", root / "projets.json"),
             patch.object(config, "SETTINGS_FILE", root / "reglages.json"),
+            patch.object(config, "GPU_FILE", root / "gpu_loue"),
+            patch.object(jobs.colab, "release", self.release),
             patch.object(jobs, "PIPELINE", [sys.executable, str(root / "fausse.py")]),
             patch.object(server, "queue"),
             patch.object(jobs.os, "killpg", killpg),
@@ -224,6 +240,16 @@ class Serveur(unittest.TestCase):
 
     def idle(self):
         return not any(job.running for job in server.queue.jobs.values())
+
+    google = True  # il confirme que le GPU est rendu
+    answers = threading.Event()  # il répond ; effacé, il se fait attendre
+    answers.set()
+
+    def release(self):  # jamais le vrai CLI Colab dans les tests
+        self.answers.wait(10)
+        if self.google:
+            config.GPU_FILE.unlink(missing_ok=True)
+        return self.google
 
     used = 59
 
@@ -352,6 +378,9 @@ class Serveur(unittest.TestCase):
 
     def test_outils(self):
         """Colab, Flow et le détourage servent des objets différents en même temps, chacun un seul. Arrêter l'un ne touche pas les autres."""
+        one = patch.dict(config.PARALLEL, Flow=1)
+        one.start()
+        self.addCleanup(one.stop)
         [epee] = self.ready("Épée")
         coffre, hache = self.uncut("Coffre", "Hache")
         lampe, canon = self.create("Lampe", "Canon")
@@ -364,7 +393,7 @@ class Serveur(unittest.TestCase):
         self.wait(lambda: self.state(canon) == ("queued", "Flow occupé par « Lampe »"))  # ses idées sont faites
         self.assertTrue((canon / "ideas.json").exists())
         self.assertEqual([self.state(a)[0] for a in (epee, coffre)], ["running", "running"])
-        self.assertEqual((self.state(hache), self.data()["queue"]), (("queued", "Détourage occupé par « Coffre »"), [canon.name, hache.name]))
+        self.assertEqual((self.state(hache), self.data()["queue"]), (("queued", "GPU local occupé par « Coffre »"), [canon.name, hache.name]))
         self.assertFalse(self.data()["paused"])
 
         self.assertEqual(self.order("stop", coffre), {})
@@ -409,7 +438,7 @@ class Serveur(unittest.TestCase):
         """Un outil se libère pendant que le premier de la file ferme son processus précédent : le suivant ne prend pas son tour."""
         coffre, hache = self.ready("Coffre", "Hache")
         with patch.object(jobs.subprocess, "Popen"), patch.object(jobs.Job, "_listen"):
-            closing = server.queue.jobs[coffre.name] = jobs.Job(coffre, "Détourage", server.queue)
+            closing = server.queue.jobs[coffre.name] = jobs.Job(coffre, "GPU local", server.queue)
             server.queue._write([coffre.name, hache.name])
             closing._hear("relay")
             server.queue.allowed.add(hache.name)
@@ -424,7 +453,7 @@ class Serveur(unittest.TestCase):
     def test_arret_au_demarrage(self):
         """Un arrêt pendant les imports de la vraie pipeline n'est jamais perdu."""
         (self.folder / "config.py").write_text("import time\nprint('import', flush=True)\ntry: time.sleep(30)\nexcept KeyboardInterrupt: time.sleep(30)\n")  # avalé, comme par numba
-        script = f"import runpy, sys; sys.path[:0] = [{str(self.folder)!r}, {str(config.ROOT)!r}]; runpy.run_module('pipeline', run_name='__main__')"
+        script = f"import runpy, sys; sys.path[:0] = [{str(self.folder)!r}, {str(config.CODE)!r}]; runpy.run_module('pipeline', run_name='__main__')"
         process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, start_new_session=True)
         self.addCleanup(process.stdout.close)
         process.stdout.readline()
@@ -480,6 +509,7 @@ class Serveur(unittest.TestCase):
         blocked, broken, epee = self.ready("Bloqué", "Fêlé", "Épée")
         for asset, name in ((broken, "sans_brut"), (blocked, "google_muet")):
             (asset / name).touch()
+        self.google = False
         self.order("start", blocked, step=1)
         self.wait(lambda: self.question(blocked) == "drive")
         with patch.dict(config.PARALLEL, Gemini=0):
@@ -505,10 +535,12 @@ class Serveur(unittest.TestCase):
         self.wait(lambda: self.question(epee) == "drive")
         self.assertEqual(self.state(broken), ("error", "Pas de raw.glb"))  # rien n'est tenté après
         self.assertNotIn("raw.glb", json.dumps(self.shown(epee)["events"]))
+        self.google = True
         server.queue.jobs[epee.name].process.kill()
         self.wait(lambda: self.state(epee)[0] == "error")
         self.assertIn("brutalement", self.state(epee)[1])
         self.wait(lambda: self.question(blocked) == "drive")
+        self.google = False
         self.order("start", coffre, step=1)
         self.order("drive", blocked)
         self.wait(lambda: self.state(coffre) == paused)
@@ -518,6 +550,83 @@ class Serveur(unittest.TestCase):
             self.order("start", epee, step=1)
             self.order("resume", epee)
         self.assertEqual(self.data()["queue"], [])
+
+    def alive(self, group):
+        """Les programmes encore ouverts de ce calcul."""
+        listed = subprocess.run(["ps", "-eo", "pgid=,stat=,args="], capture_output=True, text=True).stdout.splitlines()
+        return [line for line in listed if line.split()[0] == str(group) and not line.split()[1].startswith("Z")]
+
+    def test_gpu_incertain(self):
+        """« Arrêtée » n'apparaît qu'une fois le GPU rendu. Sinon l'objet le dit, et personne n'en demande un autre, même après un redémarrage."""
+        self.answers = threading.Event()
+        epee, hache = self.ready("Épée", "Hache")
+        (epee / "google_muet").touch()
+        self.compute(epee)
+        self.order("start", hache, step=1)
+        stopping = threading.Thread(target=self.order, args=("stop", epee))
+        stopping.start()
+        self.wait(lambda: server.queue.jobs[epee.name].process.poll() is not None)  # la pipeline est finie, pas le nettoyage
+        self.assertEqual((self.state(epee)[0], self.state(hache)[0]), ("stopping", "queued"))
+        self.google = False
+        self.answers.set()
+        stopping.join()
+        paused = ("queued", "Colab en pause, à vérifier")
+        self.assertEqual((self.state(epee), self.state(hache)), (("error", jobs.GPU_UNSURE), paused))
+        self.assertEqual(self.data()["held"], jobs.GPU_UNSURE)
+
+        self.restart()  # le doute survit, et la vérification recommence avant tout départ
+        self.answers.clear()
+        server.queue.check_gpu()
+        self.post("continue")
+        self.assertEqual(self.state(hache), ("queued", "Vérification du GPU précédent"))
+        self.answers.set()
+        self.wait(lambda: self.state(hache) == paused)
+        self.assertTrue(config.GPU_FILE.exists())
+        self.google = True
+        self.restart()
+        server.queue.check_gpu()
+        self.post("continue")
+        self.wait(lambda: self.question(hache) == "drive")
+        self.assertIsNone(self.data()["held"])
+
+        self.answers.clear()  # tuée pendant un arrêt : le serveur rend le GPU à sa place
+        job = server.queue.jobs[hache.name]
+        self.assertEqual(len(self.alive(job.process.pid)), 2)
+        job.process.kill()
+        self.wait(lambda: not self.alive(job.process.pid))
+        self.assertEqual(self.state(hache)[0], "waiting")
+        self.answers.set()
+        self.wait(lambda: self.state(hache)[0] == "error")
+        self.assertFalse(config.GPU_FILE.exists())
+        self.assertIsNone(self.data()["held"])
+
+    def test_arrets(self):
+        """Arrêter, puis fermer le serveur, à chaque sorte de travail : aucun programme ne reste, et les résultats complets sont gardés."""
+        [lampe] = self.create("Lampe")
+        [coffre] = self.uncut("Coffre")
+        [epee] = self.ready("Épée")
+        canon = self.finished("Canon")
+        (canon / "lent").touch()
+        (lampe / "deconnecte").touch()  # une opération Flow
+        everyone, steps = (lampe, coffre, epee, canon), (0, 0, 1, 3)
+        for asset, step in zip(everyone, steps):
+            self.assertEqual(self.order("rerun" if asset == canon else "start", asset, step=step), {})
+        busy = lambda: self.question(lampe) == "login" and self.question(epee) == "drive" and all(self.state(a)[0] == "running" for a in (coffre, canon))
+        self.wait(busy)
+        groups = [server.queue.jobs[a.name].process.pid for a in everyone]
+        for asset in everyone:
+            self.assertEqual(self.order("stop", asset), {})
+        self.assertEqual([self.alive(group) for group in groups], [[]] * 4)
+        self.assertNotIn("error", [self.state(asset)[0] for asset in everyone])
+        self.assertTrue((canon / "trellis/trellis2_1024/raw.glb").exists() and (epee / "hero_cut.png").exists())
+        for asset, step in zip(everyone, steps):
+            self.assertEqual(self.order("start" if self.state(asset)[0] == "ready" else "resume", asset, step=step), {})
+        self.wait(busy)
+        groups = [server.queue.jobs[a.name].process.pid for a in everyone]
+        server.queue.close()
+        self.assertEqual([self.alive(group) for group in groups], [[]] * 4)
+        self.assertFalse(config.GPU_FILE.exists())
+        self.assertEqual({a.name for a in everyone}, set(jobs.Queue().names))
 
     def test_vues(self):
         """L'avant et les vues attendent sur le disque ; une repeinte demandée est faite une seule fois."""
@@ -639,7 +748,6 @@ class Serveur(unittest.TestCase):
         self.assertIn("chemin complet", self.post("project", project=self.project, output="relatif")["error"])
         for wrong in (coffre / "objet.json", "/proc/nulle/part"):
             self.assertIn("Impossible", self.post("project", project=self.project, output=str(wrong))["error"])
-        self.assertIn("déplace", self.post("project", project=self.project, path="/ailleurs", output="")["error"])
         moved = root.with_name("Ailleurs")
         root.rename(moved)
         self.assertEqual(self.data()["assets"], [])
@@ -696,6 +804,161 @@ class Serveur(unittest.TestCase):
         with patch.object(projects.shutil, "disk_usage", lambda _: unittest.mock.Mock(free=0)):
             self.assertIn("place", self.order("duplicate", coffre, step=0)["error"])
         self.assertEqual(len(projects.assets_in(projects.roots()[self.project])), 4)
+
+    def finished(self, name="Coffre"):
+        """Un objet au modèle livré."""
+        [asset] = self.ready(name)
+        (asset / "vite").touch()
+        self.compute(asset)
+        self.wait(lambda: self.question(asset) == "front")
+        self.order("front", asset, view="front")
+        self.wait(lambda: self.question(asset) == "views")
+        self.order("views", asset, keep=dict.fromkeys(pick_views.VIEWS, 0), redo=[])
+        self.wait(lambda: self.state(asset)[0] == "done" and self.idle())
+        return asset
+
+    def history(self, asset):
+        return json.loads(self.get("history?asset=" + asset.name))
+
+    def contents(self, asset):
+        """Ses résultats, sans sa fiche ni ses archives."""
+        return {path: print for path, print in projects.contents(asset).items() if path.parts[0] not in ("objet.json", "archives", "gpu_rendu")}
+
+    def test_historique(self):
+        """Restaurer ramène un ensemble cohérent, archive ce qu'il remplace, et refuse de mélanger deux bruts."""
+        coffre = self.finished()
+        first = self.contents(coffre)
+        copy = projects.find(self.order("duplicate", coffre, **{"pass": 1})["asset"])  # pendant que l'original a déjà son modèle
+        self.assertEqual((self.state(copy), len(self.shown(copy)["passes"]), self.shown(copy)["run"]["agent"], (copy / "rebuild/model.glb").exists()), (("ready", None), 1, "ChatGPT", False))
+        self.assertEqual(self.shown(copy)["run"]["reference"], self.shown(coffre)["run"]["reference"])
+        self.assertIn("passe 009", self.order("duplicate", coffre, **{"pass": 9})["error"])
+        self.assertEqual(self.contents(coffre), first)
+        self.order("start", copy, step=3)
+        self.wait(lambda: self.state(copy)[0] == "done")
+
+        # Les vues sont refaites, puis le brut : les vues d'avant n'iront plus avec le nouveau.
+        self.order("rerun", coffre, step=2, settings={"agent": "Claude", "agentModel": "claude-opus-5-6"})
+        self.wait(lambda: self.question(coffre) == "front")
+        self.order("rerun", coffre, step=1)
+        self.wait(lambda: self.question(coffre) == "drive")
+        self.order("drive", coffre)
+        self.wait(lambda: self.question(coffre) == "front")
+        (coffre / "trellis/trellis2_1024/raw.glb").write_bytes(b"autre brut")
+        two, one = self.history(coffre)
+        self.assertEqual((one["steps"], one["passes"], one["model"], one["used"]["agent"], two["steps"]), ([2, 3], 1, True, "ChatGPT", [1, 2]))
+        self.assertIn("autre brut 3D. Restaure d'abord la reprise 02", one["blocker"])
+        self.assertEqual(self.get(one["picture"])[:4], b"RIFF")
+        before = self.contents(coffre)
+        self.assertIn("autre brut", self.order("restore", coffre, archive=one["id"])["error"])
+        self.assertIn("n'existe plus", self.order("restore", coffre, archive="../..")["error"])
+        self.assertEqual(self.contents(coffre), before)
+
+        self.assertEqual(self.order("restore", coffre, archive=two["id"]), {})
+        self.wait(self.idle)
+        self.assertEqual((self.state(coffre)[0], len(self.history(coffre))), ("stopped", 2))
+        real = Path.rename
+
+        def cut(path, target):  # coupé entre deux écritures : la même demande termine le travail
+            if path.name == "rebuild" and "archives" in path.parts:
+                raise OSError("disque débranché")
+            return real(path, target)
+        with patch.object(Path, "rename", cut):
+            self.assertIn("débranché", self.order("restore", coffre, archive=one["id"])["error"])
+        self.assertEqual(self.order("restore", coffre, archive=one["id"]), {})
+        self.assertEqual((self.contents(coffre), self.state(coffre)[0], card(coffre)["used"]["AGENT"], self.idle()), (first, "done", "codex", True))
+        self.assertFalse(any(one["id"] == "reprise_01" and one["steps"] == [2, 3] for one in self.history(coffre)))
+
+        # Un autre héros, puis l'ancien : sa galerie est restée, et son choix revient avec toute la suite.
+        [epee] = self.create("Épée")
+        self.order("start", epee, step=0)
+        self.wait(lambda: self.question(epee) == "hero")
+        (epee / "vite").touch()
+        self.order("hero", epee, number=1)
+        self.wait(lambda: self.question(epee) == "drive")
+        self.order("drive", epee)
+        self.wait(lambda: self.question(epee) == "front")
+        before = self.contents(epee)
+        self.order("hero", epee, number=2)
+        self.wait(lambda: self.question(epee) == "drive")  # l'objet calcule : il est interrompu
+        [archive] = self.history(epee)
+        self.assertEqual((archive["steps"], archive["blocker"]), ([0, 1, 2], None))
+        self.assertEqual(self.order("restore", epee, archive=archive["id"]), {})
+        self.assertEqual((self.contents(epee), self.shown(epee)["run"]["hero"], self.data()["queue"]), (before, 1, []))
+        [archive] = self.history(epee)
+        (epee / "proposals/02.png").write_bytes(b"une autre image")
+        self.assertIn("galerie", self.order("restore", epee, archive=archive["id"])["error"])
+
+    def test_corbeille(self):
+        """Retirer un objet le sort de la file ; le restaurer le remet à sa place sans rien relancer. Un groupe garde ses variantes, ou part avec."""
+        coffre, epee, canon = self.ready("Coffre", "Épée", "Canon")
+        group, one, two = self.create("Groupe", "Une", "Deux")
+        projects.update(group, group=True)
+        for child in (one, two):
+            projects.update(child, parent=group.name)
+        self.order("edit", epee, changes={"folder": "Armes"})
+        self.compute(coffre)
+        self.order("start", epee, step=1)
+        self.assertIn("en cours", self.order("trash", coffre)["error"])
+        self.assertEqual(self.order("trash", epee), {})
+        lines = {a["slug"]: a for a in self.data()["assets"]}
+        self.assertEqual((self.data()["queue"], lines[epee.name]["trashed"], lines[canon.name]["trashed"], epee.exists()), ([], True, False, False))
+        self.assertIn("n'existe pas", self.order("start", projects.find(epee.name, projects.TRASH), step=1)["error"])
+        self.order("stop", coffre)
+        self.wait(self.idle)
+        self.assertEqual(self.order("untrash", projects.find(epee.name, projects.TRASH)), {})
+        self.assertEqual((self.state(epee)[0], self.shown(epee)["folder"], self.data()["queue"], self.idle()), ("ready", "Armes", [], True))
+
+        everyone = lambda: {(a["name"], a["parent"] and "groupe", a["trashed"]) for a in self.data()["assets"]} - {(n, None, False) for n in ("Coffre", "Épée", "Canon")}
+        self.order("trash", group, variants=False)
+        self.assertEqual(everyone(), {("Groupe", None, True), ("Une", None, False), ("Deux", None, False)})
+        self.order("untrash", projects.find(group.name, projects.TRASH))
+        whole = {("Groupe", None, False), ("Une", "groupe", False), ("Deux", "groupe", False)}
+        self.assertEqual(everyone(), whole)
+        self.order("trash", one)
+        self.order("trash", group, variants=True)
+        self.assertEqual({trashed for *_, trashed in everyone()}, {True})
+        self.order("untrash", projects.find(group.name, projects.TRASH))
+        self.assertEqual({name for name, _, trashed in everyone() if trashed}, {"Une"})  # partie avant lui
+        root = projects.roots()[self.project]
+        (coffre / "archives/reprise_01/rebuild").mkdir(parents=True)
+        (coffre / "archives/reprise_01/rebuild/model.glb").write_bytes(b"0" * 1000)
+        sizes = json.loads(self.get("storage?project=" + self.project))
+        self.assertEqual((sizes["archives"], sizes["trashed"], sizes["assets"]), (1000, 1, [{"asset": coffre.name, "archives": 1000}]))
+        self.assertEqual((self.order("purge", coffre), self.post("emptyTrash", project=self.project)), ({}, {}))
+        sizes = json.loads(self.get("storage?project=" + self.project))
+        self.assertEqual((sizes["archives"], sizes["trash"], (root / "corbeille").exists(), len(projects.assets_in(root))), (0, 0, False, 5))
+
+    def test_deplacer(self):
+        """Pendant la copie, rien ne change ni ne démarre dans ce projet ; ensuite, sa file repart."""
+        [coffre] = self.ready("Coffre")
+        root, target = projects.roots()[self.project], self.folder / "disque" / "Forge"
+        self.compute(coffre)
+        self.assertIn("en cours", self.post("relocate", project=self.project, path=str(target))["error"])
+        self.order("stop", coffre)
+        real, answers = projects.shutil.copytree, []
+
+        def copy(source, *args, **options):
+            if source == root:
+                answers.append(self.order("edit", coffre, changes={"name": "Perdu"}))
+                self.assertEqual(self.data()["asset"]["name"], "Coffre")
+            return real(source, *args, **options)
+        with patch.object(projects.shutil, "copytree", copy):
+            self.assertEqual(self.post("relocate", project=self.project, path=str(target)), {"old": str(root)})
+        self.assertIn("déplacement", answers[0]["error"])
+        self.assertEqual((projects.find(coffre.name).parent.parent, self.data()["asset"]["slug"], root.exists()), (target, coffre.name, True))
+        self.assertEqual((self.post("removeOld", project=self.project), root.exists()), ({}, False))
+        self.assertEqual(self.order("edit", projects.find(coffre.name), changes={"name": "Coffret"}), {})
+
+    def test_export(self):
+        """Une copie du modèle livré qui a échoué se refait seule."""
+        coffre = self.finished()
+        self.assertIsNone(self.shown(coffre)["run"]["exported"])
+        self.assertIn("dossier de sortie", self.order("export", coffre)["error"])
+        output = self.folder / "Modèles"
+        self.post("project", project=self.project, output=str(output))
+        self.assertFalse(self.shown(coffre)["run"]["exported"])
+        self.assertEqual(self.order("export", coffre), {})
+        self.assertEqual(([path.read_bytes() for path in output.iterdir()], self.shown(coffre)["run"]["exported"]), ([b"glTF"], True))
 
     def test_variantes(self):
         """Trois images de deux séries font trois objets indépendants, dans un groupe qui garde la galerie. Rien ne part tout seul."""
@@ -816,7 +1079,7 @@ class Serveur(unittest.TestCase):
         self.wait(lambda: self.question(epee) == "front")
         self.assertEqual(self.order("importHero", epee, file=opaque, description=""), {})
         self.assertEqual((self.state(epee), self.shown(epee)["run"]["hero"], card(epee)["description"]), (("ready", None), 3, "un objet, Épée"))
-        self.assertEqual({p.name for p in (epee / "archives/reprise_01").iterdir()}, {"trellis", "drive.json", "views", "hero.png", "hero_cut.png", "reglages.json"})
+        self.assertEqual({p.name for p in (epee / "archives/reprise_01").iterdir()}, {"trellis", "drive.json", "views", "hero.png", "hero_cut.png", "reglages.json", "origine.json"})
         self.assertEqual([(h["name"], h["series"]) for h in self.shown(epee)["heroes"]][2], ("Mon héros", 2))
         self.order("start", epee, step=0)
         self.wait(lambda: self.question(epee) == "drive")  # détouré, puis Auto
@@ -866,12 +1129,13 @@ class Serveur(unittest.TestCase):
                 [asset] = projects.create_assets(root / "projet", [{"name": "objet"}], {})
                 (asset / "hero_cut.png").touch()
                 known = root / "projets.json"
-                (root / "pipeline_lente.py").write_text(SLOW.format(root=str(config.ROOT)))
-                (root / "serveur.py").write_text(SERVER.format(root=str(config.ROOT), slow=str(root / "pipeline_lente.py"), asset=str(asset), known=str(known)))
+                (root / "pipeline_lente.py").write_text(SLOW.format(root=str(config.CODE)))
+                (root / "serveur.py").write_text(SERVER.format(root=str(config.CODE), slow=str(root / "pipeline_lente.py"), asset=str(asset), known=str(known)))
                 master, slave = pty.openpty()
                 process = subprocess.Popen([sys.executable, str(root / "serveur.py")], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
                 os.close(slave)
                 self.wait((asset / "debut").exists)
+                self.assertTrue((root / "verifie").exists())  # le GPU perdu a été rendu avant d'en demander un autre
                 time.sleep(0.5)  # le temps que `serve` pose ses signaux
                 os.close(master)
                 process.send_signal(how)
@@ -898,376 +1162,464 @@ class Serveur(unittest.TestCase):
             (asset / file).write_text(file)
             self.assertEqual(self.get(f"model/{asset.name}{path}").decode(), file)
 
+    def visit(self):
+        """La vraie page, dans un vrai Chrome. Ses erreurs vont dans `self.errors`."""
+        if not hasattr(self, "browser"):
+            playwright = sync_playwright().start()
+            self.addCleanup(playwright.stop)
+            self.browser = playwright.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader"])
+            self.addCleanup(self.browser.close)
+            self.errors = []
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(15_000)
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.add_init_script("""window.told = []
+            window.Notification = class { constructor(title, { body }) { told.push([title, body]) } static requestPermission() { return Promise.resolve('granted') } }""")
+        page.goto(self.url)
+        return page
+
+    def answer(self, page, *clicks):
+        """Ouvre la question de la carte en cours, puis clique dans la fenêtre."""
+        page.click(".live [data-a=answer]")
+        for action in clicks:
+            page.click(f"dialog [data-a={action}]")
+
+    def test_page_preparer(self):
+        """Créer, décrire et régler sans rien perdre : ni en changeant d'objet, ni en fermant la page, ni quand le serveur ne répond plus."""
+        reference = self.folder / "ref.png"
+        Image.new("RGB", (8, 8), "blue").save(reference)
+        root = projects.roots()[self.project]
+        (root / "objets").rename(root / "ailleurs")  # aucun projet utilisable au premier lancement
+        page = self.visit()
+        for screen in ("atelier", "pipeline"):
+            page.evaluate("name => location.hash = name", screen)
+            expect(page.locator("main")).to_contain_text("Ton premier projet")
+        (root / "ailleurs").rename(root / "objets")
+        expect(page.locator("main")).to_contain_text("Ton premier objet")
+
+        page.click("main [data-a=new]")
+        names = page.locator("dialog [name=subject]")
+        names.first.fill("Coffre")
+        page.click("[data-a=addObject]")
+        names.last.fill("Épée")
+        page.locator(".object [type=file]").first.set_input_files(reference)
+        page.locator("dialog .primary").dispatch_event("click")
+        expect(page.locator("h1")).to_have_text("Coffre")
+        coffre, epee = projects.assets_in(root)
+        expect(page.locator(".refEditor img")).to_have_count(1)
+        self.assertTrue(page.is_disabled("[data-a=start-0]"))
+        page.locator("[name=description]").press_sequentially("Un coffre <b>en chêne</b> ")
+        expect(page.locator("#saveStatus")).to_have_text("Enregistré")
+        self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b> ")  # l'espace en cours de frappe reste
+        page.set_input_files("#refs", reference)
+        expect(page.locator(".refEditor img")).to_have_count(2)
+        page.click("[data-a=settings-0]")
+        page.fill("[name=count]", "5")
+        page.press("[name=count]", "Tab")
+        page.click("[data-a=auto-1]")
+        expect(page.locator("[data-a=auto-1]")).to_have_attribute("aria-checked", "false")
+        page.click(f"[data-a=select-{epee.name}]")
+        expect(page.locator("h1")).to_have_text("Épée")
+        self.assertEqual(page.input_value("[name=description]"), "")
+        page.fill("[name=description]", "Une épée")
+        page.click(f"[data-a=select-{coffre.name}]")
+        expect(page.locator("h1")).to_have_text("Coffre")
+        # Une saisie non validée survit aux lectures du serveur ; un nouvel objet s'affiche même au milieu d'un geste.
+        page.fill("[name=count]", "7")
+        projects.update(epee, version=2)
+        page.wait_for_timeout(1300)
+        self.assertEqual((page.input_value("[name=count]"), card(coffre)["settings"]["PROPOSALS"]), ("7", 5))
+        page.fill("[name=count]", "5")
+        page.click("#model")
+        page.evaluate("slug => { select = selectObject(slug); gesture = true }", epee.name)
+        expect(page.locator("h1")).to_have_text("Épée")
+        page.evaluate("gesture = false")
+        self.assertEqual(page.input_value("[name=description]"), "Une épée")
+        page.click(f"[data-a=select-{coffre.name}]")
+        expect(page.locator("h1")).to_have_text("Coffre")
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.click(".drawerButton")
+        page.click(f"[data-a=select-{coffre.name}]")  # déjà affiché : le tiroir se ferme quand même
+        expect(page.locator(".library.open")).to_have_count(0)
+        self.assertFalse(server.queue.jobs)
+
+        # Fermer, rouvrir : tout est retrouvé.
+        page.close()
+        page = self.visit()
+        expect(page.locator("h1")).to_have_text("Coffre")
+        self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b>")
+        expect(page.locator(".refEditor img")).to_have_count(2)
+        self.assertTrue(page.evaluate("[...document.images].every(i => i.naturalWidth)"))
+
+        # Ouvrir la copie d'un projet toujours en place : la page demande quoi en faire.
+        copy = root.with_name("Copie")
+        shutil.copytree(root, copy)
+        page.click("[data-a=projects]")
+        page.click("dialog [data-a=openFolder]")
+        page.fill("dialog [name=path]", str(root / "absent"))
+        page.click("dialog .primary")
+        expect(page.locator("#toast")).to_contain_text("n'est pas un projet")
+        page.fill("dialog [name=path]", str(copy))  # la fenêtre est restée ouverte
+        page.click("dialog .primary")
+        expect(page.locator("dialog")).to_contain_text(str(root))
+        page.click("dialog .primary")
+        expect(page.locator("dialog")).to_be_hidden()
+        self.assertEqual(len(projects.roots()), 2)
+        expect(page.locator(".objectRow")).to_have_count(2)
+        self.assertNotEqual(page.evaluate("data.project"), self.project)
+
+        # Un réglage refusé reprend sa valeur ; une saisie faite sans serveur n'est pas perdue.
+        page.click("[data-a=services]")
+        self.assertEqual(page.input_value("dialog [name=agy]"), config.AGY)
+        page.fill("dialog [name=blender]", "absent")
+        page.press("dialog [name=blender]", "Tab")
+        expect(page.locator("#toast")).to_contain_text("introuvable")
+        expect(page.locator("dialog [name=blender]")).to_have_value(config.BLENDER)
+        page.click("dialog [data-a=close] >> nth=0")
+        page.click(".objectRow >> nth=1 >> .asset")
+        expect(page.locator("h1")).to_have_text("Épée")
+        port = self.http.server_port
+        self.http.shutdown()
+        self.http.server_close()
+        page.fill("[name=description]", "Une épée courte")
+        expect(page.locator("footer")).to_contain_text("ne répond pas")
+        self.http = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+        expect(page.locator("#saveStatus")).to_have_text("Enregistré")
+        self.assertEqual(card(projects.assets_in(copy)[1])["description"], "Une épée courte")
+        self.assertEqual(self.errors, [])
+
+    def test_page_executer(self):
+        """Un objet, de Démarrer au modèle livré, arrêté puis repris en plein calcul. Changer ensuite de héros archive la suite."""
+        [coffre] = self.create("Coffre")
+        self.order("settings", coffre, changes={"count": 5})
+        self.order("auto", coffre, step=1, enabled=False)
+        page = self.visit()
+
+        def pill(text):
+            expect(page.locator(".stage.live .pill")).to_have_text(text)
+        page.click("[data-a=start-0]")
+        pill("À valider")
+        self.assertTrue(page.title().startswith("À toi"))
+        self.assertEqual(page.locator(".live [data-a=stop]").count(), 0)  # rien ne tourne : la question attend sur le disque
+        self.answer(page)
+        expect(page.locator("dialog")).to_contain_text("Idée <b>4</b>")  # affiché tel quel
+        page.click("dialog [data-a=pick-1]")
+        page.click("dialog [data-a=pick-4]")
+        expect(page.locator("dialog [data-a=keep]")).to_contain_text("Créer 2 variantes")
+        page.click("dialog [data-a=pick-1]")
+        page.click("dialog [data-a=keep]")
+        pill("Prête")
+        self.assertEqual(page.evaluate("liveStep()"), 1)
+
+        page.click("[data-a=start-1]")
+        pill("À valider")
+        self.assertEqual(page.locator(".live [data-a=stop]").count(), 1)  # celle-ci retient un GPU
+        self.answer(page)
+        self.assertEqual(page.get_attribute("dialog a", "href"), "https://accounts.google.com/accord")
+        page.click("dialog [data-a=reply-drive]")
+        pill("En cours")
+        expect(page.locator("footer")).to_contain_text("TRELLIS.2 calcule")
+        page.click(".live [data-a=stop]")
+        page.click("dialog [data-a=halt]")
+        pill("Arrêtée")
+        self.assertTrue((coffre / "gpu_rendu").exists())
+        (coffre / "vite").touch()
+        page.click(".live [data-a=resume]")
+        pill("À valider")
+        self.answer(page, "reply-drive")
+        expect(page.locator("#step2.live .pill")).to_have_text("À valider")
+        self.assertIn("/hero?", page.evaluate("pic('hero')"))  # le héros détouré, pas la proposition
+        self.answer(page, "face-left", "front")
+        expect(page.locator(".live .notice")).to_contain_text("Garde celles")
+        self.answer(page, "redo-top", "views")
+        page.wait_for_function("data.asset.views.find(v => v.id === 'top').attempts.length === 2")
+        self.answer(page, "views")
+        expect(page.locator(".progress")).to_contain_text("4 / 4")
+        self.assertEqual(load_json(coffre / "views/cameras.json")["turn"], -90)
+
+        # Les réglages d'une étape finie sont ceux qui ont servi, et un autre héros archive la suite.
+        page.click("[data-a=expand-3] >> nth=0") if not page.is_visible("#step3 .detail") else None
+        page.click("[data-a=settings-3]")
+        expect(page.locator("#step3 .settingsGrid")).to_contain_text("GPT-6.3 Astra")
+        page.click("#step3 .limits summary")
+        expect(page.locator(".quotas")).to_contain_text("59 %")
+        self.used = 60
+        page.evaluate("{ const now = Date.now; Date.now = () => now() + 15_000 }")  # relues après 15 s
+        expect(page.locator(".quotas")).to_contain_text("60 %")
+        self.assertTrue(page.evaluate("$('.limits').open"))  # redessiner ne la referme pas
+        page.click("[data-a=gallery] >> nth=0")
+        page.click("dialog [data-a=pick-2]")
+        page.click("dialog [data-a=replaceAsk]")
+        self.assertIn("Reconstruction", page.inner_text(".affected"))
+        page.click("dialog [data-a=replace]")
+        pill("Prête")
+        self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.passes.length]"), [2, 0])
+        self.assertTrue((coffre / "archives/reprise_01/rebuild/model.glb").is_file())
+        self.assertEqual(self.errors, [])
+
+    def test_page_charge(self):
+        """Cent objets et un serveur lent : la recherche garde la saisie, et une description tapée vite n'attend pas une lecture par touche."""
+        *_, last = self.create(*(f"Automate {n:03d}" for n in range(100)))
+        reading = server.snapshot
+
+        def slowly(*args):
+            time.sleep(0.4)
+            return reading(*args)
+        with patch.object(server, "snapshot", slowly):
+            page = self.visit()
+            page.locator("#search").press_sequentially("automate 099", delay=60)
+            self.assertEqual((page.input_value("#search"), page.locator(".objectRow").count()), ("automate 099", 1))
+            page.click(f"[data-a=select-{last.name}]")
+            expect(page.locator("h1")).to_have_text("Automate 099")
+            text = "un automate en laiton avec trois pistons"
+            page.locator("[name=description]").fill("")
+            page.locator("[name=description]").press_sequentially(text, delay=20)
+            started = time.monotonic()
+            self.wait(lambda: card(last)["description"] == text)
+            self.assertLess(time.monotonic() - started, 5)  # une lecture par touche en demanderait 16
+        self.assertEqual(self.errors, [])
+
+    def test_page_suivi(self):
+        """Un objet attend son héros, un autre calcule, deux sont en file : notifications, ordre, puis redémarrage du serveur."""
+        coffre, epee = self.create("Coffre", "Épée")
+        canon, bouclier = self.ready("Canon", "Bouclier")
+        self.order("start", coffre, step=0)
+        self.wait(lambda: self.question(coffre) == "hero")
+        page = self.visit()
+        page.click("[data-a=services]")
+        page.click("dialog [data-a=notifications]")
+        expect(page.locator("dialog [data-a=notifications]")).to_have_attribute("aria-checked", "true")
+        page.click("dialog [data-a=close] >> nth=0")
+        page.evaluate("document.hasFocus = () => false")
+        page.click(f"[data-a=select-{epee.name}]")
+        page.click("[data-a=start-0]")
+        page.wait_for_function("told.length")
+        self.assertEqual(page.evaluate("told"), [["À valider · Épée", "Choisis le héros"]])  # rien sur Coffre, qui attendait déjà
+        page.evaluate("delete document.hasFocus")
+        self.answer(page, "pick-1", "keep")
+        expect(page.locator("#step1.live .pill")).to_have_text("À valider")
+        self.answer(page, "reply-drive")
+        expect(page.locator("#step1.live .pill")).to_have_text("En cours")
+
+        page.click("[data-a=selection]")
+        for asset in (canon, bouclier, coffre):
+            page.click(f"[data-a=mark-{asset.name}]")
+        page.click("[data-a=batch]")
+        expect(page.locator("dialog")).to_contain_text("2 prêts")
+        page.click("dialog [data-a=enqueue]")
+        expect(page.locator(".workGroup.queued .work")).to_have_count(2)
+        expect(page.locator(".workGroup.queued")).to_contain_text("Colab occupé par « Épée »")
+        page.click(f"[data-a=up-{bouclier.name}]")
+        expect(page.locator(".workGroup.queued .work").first).to_contain_text("Bouclier")
+        page.click(f"[data-a=removeQueue-{bouclier.name}]")
+        expect(page.locator(".workGroup.queued .work")).to_have_count(1)
+        sections = "[...document.querySelectorAll('.workGroup')].map(g => [g.className.split(' ')[1], g.querySelector('.job').title])"
+        self.assertEqual(page.evaluate(sections), [["waiting", "Coffre"], ["running", "Épée"], ["queued", "Canon"]])
+
+        # Le serveur redémarre : tout est retrouvé, et rien ne part avant « Reprendre la file ».
+        self.restart()
+        expect(page.locator(".workGroup.queued")).to_contain_text("File en pause")
+        self.assertEqual(page.evaluate(sections), [["waiting", "Coffre"], ["queued", "Épée"]])
+        self.assertEqual(self.data()["queue"], [epee.name, canon.name])
+        page.click("[data-a=continue]")
+        page.click(f"[data-a=decide-{epee.name}]")
+        page.click("dialog [data-a=reply-drive]")
+        page.click(f"[data-a=haltAsk-{epee.name}]")
+        page.click("dialog [data-a=halt]")
+        page.click(f"[data-a=decide-{canon.name}]")  # le suivant est parti seul
+        self.assertEqual(self.state(epee)[0], "stopped")
+
+        # Un GPU peut-être resté loué se voit sur les deux écrans, jusqu'à ce que l'utilisateur dise l'avoir vérifié.
+        self.google = False
+        (canon / "google_muet").touch()
+        page.evaluate("document.activeElement.blur(); $('#dialog').close()")
+        self.order("stop", canon)
+        for screen in ("suivi", "pipeline"):
+            page.evaluate("name => location.hash = name", screen)
+            expect(page.locator("main [role=alert]").first).to_contain_text("tourne peut-être encore")
+        page.click("main [role=alert] [data-a=continue]")
+        page.wait_for_function("!data.held")
+        self.assertFalse(config.GPU_FILE.exists())
+        self.assertEqual(self.errors, [])
+
     def test_page_variantes(self):
-        """Dans la vraie page : trois variantes de deux séries lancées séparément, un héros et un GLB importés, des vues validées seules, une copie."""
+        """Trois variantes de deux séries, lancées séparément. Les vues conformes de l'une passent seules, celles de l'autre attendent."""
+        [coffre] = self.create("Coffre")
+        page = self.visit()
+
+        def state(name, status):
+            page.wait_for_function("([name, status]) => data.assets.some(a => a.name === name && runStatus(a) === status)", arg=[name, status])
+        page.click("[data-a=start-0]")
+        state("Coffre", "waiting")
+        self.answer(page, "series")
+        page.fill("dialog [name=description]", "a red chest, white background")
+        page.click("dialog [data-a=choose-mode-1]")
+        page.click("dialog .primary")
+        page.wait_for_function("data.asset.heroes.length === 6")
+        state("Coffre", "waiting")
+        self.answer(page)
+        expect(page.locator("dialog")).to_contain_text("Série 02 · Prompt direct")
+        for number in (1, 5, 6):
+            page.click(f"dialog [data-a=pick-{number}]")
+        page.click("dialog [data-a=keep]")
+        for n, name in enumerate(("Bois", "Fer", "Or")):
+            page.locator("dialog [name=title]").nth(n).fill(name)
+        page.click("dialog .primary")
+        expect(page.locator("main")).to_contain_text("Groupe de variantes")
+        _, bois, fer, _ = projects.assets_in(coffre.parent.parent)
+        self.assertEqual(server.queue.jobs.keys(), {coffre.name})
+
+        for asset, name in ((bois, "Bois"), (fer, "Fer")):
+            (asset / "vite").touch()
+            page.evaluate("slug => selectObject(slug)", asset.name)
+            expect(page.locator("h1")).to_have_text(name)
+            if asset == bois:
+                page.click("[data-a=expand-2] >> nth=0")
+                page.click("[data-a=settings-2]")
+                page.click("[data-a=validate]")
+                expect(page.locator("[data-a=validate]")).to_have_attribute("aria-checked", "true")
+            page.click("[data-a=start-0]")
+            expect(page.locator("#step1.live .pill")).to_have_text("À valider")
+            self.answer(page, "reply-drive")
+            expect(page.locator("#step2.live .pill")).to_have_text("À valider")
+            self.answer(page, "front")
+        state("Bois", "done")
+        self.wait(lambda: self.question(fer) == "views")
+        self.assertEqual(page.evaluate("data.assets.find(a => a.name === 'Or').steps[0].status"), "ready")
+        self.assertEqual(self.errors, [])
+
+    def test_page_gestion(self):
+        """Comparer deux agents, restaurer une reprise, retirer une variante puis déplacer le projet, sans toucher aux autres objets."""
+        robot = base64.b64decode((config.ROOT / "interface/media/robot.js").read_text().split('"')[1])
+        coffre = self.finished()
+        page = self.visit()
+        page.evaluate("location.hash = 'atelier'")
+        page.click(".report [data-a=copyPass]")
+        expect(page.locator("h1")).to_have_text("Coffre · copie")
+        copy = projects.assets_in(coffre.parent.parent)[1]
+        self.order("settings", copy, changes={"agent": "Claude", "agentModel": "claude-opus-5-6"})
+        page.click("[data-a=start-3]")
+        expect(page.locator(".progress")).to_contain_text("4 / 4")
+
+        page.evaluate("location.hash = 'atelier'")
+        page.click("[data-a=compare]")
+        expect(page.locator("#toast")).to_contain_text("GLB est indisponible")  # ceux des tests sont faux : les rendus restent
+        self.assertEqual(page.locator(".pair .model img").count(), 2)
+        page.click("#object1")
+        page.locator("#options button", has_not_text="copie").click()
+        expect(page.locator(".pair section").nth(1)).to_contain_text("ChatGPT · GPT-6.3 Astra")
+        expect(page.locator(".pair section").first).to_contain_text("Claude · Opus 5.6")
+        self.assertNotIn("Références différentes", page.inner_text("dialog"))
+        for asset in (coffre, copy):
+            (asset / "rebuild/passes/001/model.glb").write_bytes(robot)
+        page.click("[data-a=models]")
+        page.wait_for_function("viewers.length === 2")
+        page.focus(".pair canvas")
+        page.keyboard.press("ArrowLeft")
+        self.assertTrue(page.evaluate("JSON.stringify(viewers[0].pose().position.map(Math.fround)) === JSON.stringify(viewers[1].pose().position.map(Math.fround))"))
+        page.click("[data-a=sideMenu-1]")
+        expect(page.locator("#dialogTitle")).to_contain_text("B · Coffre · Passe 01")
+        page.click("[data-a=sideRestart-1]")
+        page.fill("dialog [name=message]", "Affine")
+        page.click("dialog .primary")
+        self.wait(lambda: self.state(coffre)[0] == "done" and self.idle())
+
+        page.click(".studio [data-a=history]")
+        page.click("dialog [data-a^=archive-]")
+        expect(page.locator(".affected")).to_contain_text("Rien ne démarre")
+        page.click("dialog .primary")
+        expect(page.locator("dialog")).to_be_hidden()
+        self.assertEqual((coffre / "rebuild/passes/001/model.glb").read_bytes(), robot)
+        self.assertEqual(self.state(coffre)[0], "done")
+
+        page.evaluate("location.hash = 'pipeline'")
+        page.click(f"[data-a=manage-{copy.name}]")
+        page.click("dialog [data-a=discard]")
+        page.click("dialog [data-a=remove]")
+        expect(page.locator(".objectRow")).to_have_count(1)
+        page.click("[data-a=trash]")
+        page.click(f"[data-a=restore-{copy.name}]")
+        expect(page.locator("h1")).to_have_text("Coffre · copie")
+        page.click(f"[data-a=manage-{copy.name}] >> nth=0")
+        page.click("dialog [data-a=discard]")
+        page.click("dialog [data-a=remove]")
+        page.click("[data-a=trash]")
+        page.click("dialog [data-a=storage]")
+        page.click("[data-a=emptyAsk]")
+        page.click("[data-a=emptyTrash]")
+        page.click(f"[data-a=purgeAsk-{coffre.name}]")
+        page.click(f"dialog [data-a=purge-{coffre.name}]")
+        expect(page.locator("dialog")).to_contain_text("Rien à récupérer")
+        self.assertFalse((coffre / "archives").exists() or copy.exists())
+        with patch("storage.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "pas de réseau")):
+            page.click("dialog [data-a=drive]")
+            expect(page.locator("dialog")).to_contain_text("Drive ne répond pas")
+        with patch("storage.subprocess.run", return_value=subprocess.CompletedProcess([], 3, "", "")):
+            page.click("dialog [data-a=drive]")
+            expect(page.locator("dialog")).to_contain_text("rien laissé sur ton Drive")
+        page.click("dialog [data-a=close] >> nth=0")
+
+        root, target = projects.roots()[self.project], self.folder / "disque" / "Forge"
+        page.click("[data-a=projects]")
+        page.click("dialog [data-a=paths]")
+        page.fill("dialog [name=output]", str(self.folder / "Modèles"))
+        page.click("dialog .primary")
+        page.click("#step3 [data-a=export]")
+        expect(page.locator("#toast")).to_contain_text("GLB copié")
+        expect(page.locator("#step3 [data-a=export]")).to_have_count(0)
+        page.click("[data-a=projects]")
+        page.click("dialog [data-a=paths]")
+        page.click("dialog [data-a=relocate]")
+        page.click("dialog .primary")
+        expect(page.locator("#toast")).to_contain_text("existe déjà")
+        expect(page.locator("#copying")).to_be_hidden()
+        page.fill("dialog [name=path]", str(target))
+        page.click("dialog .primary")
+        expect(page.locator("dialog")).to_contain_text("Projet déplacé")
+        self.assertTrue(root.exists())
+        page.click("dialog [data-a=removeOld]")
+        expect(page.locator("dialog")).to_be_hidden()
+        self.assertFalse(root.exists())
+        expect(page.locator("h1")).to_have_text("Coffre")
+        self.assertEqual((self.errors, projects.find(coffre.name).parent.parent), ([], target))
+
+    def test_page_imports(self):
+        """Un GLB, puis un héros déjà détouré : vérifiés, montrés, et rien ne démarre."""
         robot = (config.ROOT / "interface/media/robot.js").read_text().split('"')[1]
         (self.folder / "brut.glb").write_bytes(base64.b64decode(robot))
         image = Image.new("RGBA", (64, 64))
         image.paste("blue", (16, 16, 48, 48))
         image.save(self.folder / "détouré.png")
-        [coffre] = self.create("Coffre")
-        self.order("settings", coffre, changes={"count": 4})
-        root = coffre.parent
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader"])
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
-            page.set_default_timeout(15_000)
-            errors = []
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(self.url)
+        [asset] = self.create("Or")
+        self.order("auto", asset, step=1, enabled=False)
+        self.order("start", asset, step=0)
+        self.wait(lambda: self.question(asset) == "hero")
+        self.order("hero", asset, number=1)
+        self.wait(lambda: self.state(asset)[0] == "ready" and self.idle())
+        page = self.visit()
 
-            def state(name, status):
-                page.wait_for_function("([name, status]) => data.assets.some(a => a.name === name && runStatus(a) === status)", arg=[name, status], timeout=15_000)
-
-            def show(name):
-                page.evaluate("name => selectObject(data.assets.find(a => a.name === name && !a.group).slug)", name)
-                expect(page.locator("h1")).to_have_text(name)
-
-            # Deux séries, la seconde en prompt direct, puis une image de la première et deux de la seconde.
-            page.click("[data-a=start-0]")
-            state("Coffre", "waiting")
-            page.click(".live [data-a=answer]")
-            page.click("dialog [data-a=series]")
-            page.fill("dialog [name=description]", "a red chest, white background")
-            page.click("dialog [data-a=choose-mode-1]")
-            page.click("dialog .primary")
-            page.wait_for_function("data.asset.heroes.length === 6")
-            state("Coffre", "waiting")
-            page.click(".live [data-a=answer]")
-            expect(page.locator("dialog")).to_contain_text("Série 02 · Prompt direct")
-            for number in (1, 5, 6):
-                page.click(f"dialog [data-a=pick-{number}]")
-            page.click("dialog [data-a=keep]")
-            for n, name in enumerate(("Bois", "Fer", "Or")):
-                page.locator("dialog [name=title]").nth(n).fill(name)
-            page.click("dialog .primary")
-            expect(page.locator("main")).to_contain_text("Groupe de variantes")
-            self.assertFalse({a.name for a in projects.assets_in(root.parent)[1:]} & server.queue.jobs.keys())
-
-            # Lancées séparément. Les vues conformes de Bois passent seules, celles de Fer attendent.
-            for name in ("Bois", "Fer"):
-                asset = next(a for a in projects.assets_in(root.parent) if card(a)["title"] == name)
-                (asset / "vite").touch()
-                show(name)
-                if name == "Bois":
-                    page.click("[data-a=expand-2] >> nth=0")
-                    page.click("[data-a=settings-2]")
-                    page.click("[data-a=validate]")
-                    expect(page.locator("[data-a=validate]")).to_have_attribute("aria-checked", "true")
-                page.click("[data-a=start-0]")
-                expect(page.locator("#step1.live .pill")).to_have_text("À valider")
-                page.click(".live [data-a=answer]")
-                page.click("dialog [data-a=reply-drive]")
-                expect(page.locator("#step2.live .pill")).to_have_text("À valider")
-                page.click(".live [data-a=answer]")
-                page.click("dialog [data-a=front]")
-                if name == "Bois":
-                    state(name, "done")
-            self.wait(lambda: self.question(asset) == "views")
-            self.assertEqual(page.evaluate("data.assets.find(a => a.name === 'Or').steps[0].status"), "ready")
-
-            # Dupliquer depuis la reconstruction : la copie attend, l'original ne change pas.
-            show("Bois")
-            page.click("h1 ~ [data-a^=manage]")
-            page.click("dialog [data-a=duplicate]")
-            page.click("dialog [data-a=copyStep-3]")
-            expect(page.locator("h1")).to_have_text("Bois · copie")
-            expect(page.locator("#step3.live .pill")).to_have_text("Prête")
-            page.click("[data-a=start-3]")
-            state("Bois · copie", "done")
-
-            # Importer un GLB puis un héros déjà détouré : vérifiés, montrés, et rien ne démarre.
-            show("Or")
-            page.click("[data-a=stepMenu-1]")
-            page.click("dialog [data-a=importRaw]")
-            page.set_input_files("#importFile", self.folder / "brut.glb")
-            page.wait_for_selector("#importPreview canvas")
-            expect(page.locator("dialog")).to_contain_text("Rien ne démarre")
-            page.click("dialog .primary")
-            page.click("[data-a=stepMenu-0]")
-            page.click("dialog [data-a=importHero]")
-            page.set_input_files("#importFile", self.folder / "détouré.png")
-            expect(page.locator("#importNote")).to_contain_text("Déjà détourée")
-            page.click("dialog .primary")
-            page.wait_for_function("data.asset.heroes.some(h => h.name === 'détouré')")
-            self.assertEqual(page.evaluate("data.asset.steps.map(s => s.status)"), ["done", "ready", "blocked", "blocked"])  # l'ancien brut dépendait de l'ancien héros
-            page.click("[data-a=stepMenu-1]")
-            page.click("dialog [data-a=importRaw]")
-            page.set_input_files("#importFile", self.folder / "brut.glb")
-            page.click("dialog .primary:enabled")
-            expect(page.locator("#step2.live .pill")).to_have_text("Prête")
-            page.click("[data-a=expand-1] >> nth=0")
-            page.click("#step1 [data-a=rawModel]")
-            page.wait_for_selector("dialog .model canvas")
-            self.assertEqual(errors, [])
-            browser.close()
-
-    def test_page(self):
-        """Dans un vrai Chrome : préparer, fermer, rouvrir, exécuter, arrêter et reprendre un objet, sans toucher aux autres."""
-        reference = self.folder / "ref.png"
-        Image.new("RGB", (8, 8), "blue").save(reference)
-        root = projects.roots()[self.project]
-        (root / "objets").rename(root / "ailleurs")  # aucun projet utilisable au premier lancement
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome")
-            errors = []
-
-            def visit():
-                page = browser.new_page(viewport={"width": 1440, "height": 900})
-                page.set_default_timeout(10_000)
-                page.on("pageerror", lambda error: errors.append(str(error)))
-                page.add_init_script("""window.told = []
-                    window.Notification = class { constructor(title, { body }) { told.push([title, body]) } static requestPermission() { return Promise.resolve('granted') } }""")
-                page.goto(self.url)
-                return page
-
-            def pill(text):
-                expect(page.locator(".stage.live .pill")).to_have_text(text)
-
-            def answer(*clicks):
-                page.click(".live [data-a=answer]")
-                for action in clicks:
-                    page.click(f"dialog [data-a={action}]")
-
-            page = visit()
-            for screen in ("atelier", "pipeline"):
-                page.evaluate("name => location.hash = name", screen)
-                expect(page.locator("main")).to_contain_text("Ton premier projet")
-            (root / "ailleurs").rename(root / "objets")
-            expect(page.locator("main")).to_contain_text("Ton premier objet")
-
-            # Préparer : création multiple avec une référence, description, réglage, Auto. Rien ne se lance.
-            page.click("main [data-a=new]")
-            names = page.locator("dialog [name=subject]")
-            names.first.fill("Coffre")
-            page.click("[data-a=addObject]")
-            names.last.fill("Épée")
-            page.locator(".object [type=file]").first.set_input_files(reference)
-            page.locator("dialog .primary").dispatch_event("click")
-            expect(page.locator("h1")).to_have_text("Coffre")
-            coffre, epee = projects.assets_in(root)
-            expect(page.locator(".refEditor img")).to_have_count(1)
-            self.assertTrue(page.is_disabled("[data-a=start-0]"))
-            page.locator("[name=description]").press_sequentially("Un coffre <b>en chêne</b> ")
-            expect(page.locator("#saveStatus")).to_have_text("Enregistré")
-            self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b> ")  # l'espace en cours de frappe reste
-            page.set_input_files("#refs", reference)
-            expect(page.locator(".refEditor img")).to_have_count(2)
-            page.click("[data-a=settings-0]")
-            page.fill("[name=count]", "5")
-            page.press("[name=count]", "Tab")
-            page.click("[data-a=auto-1]")
-            expect(page.locator("[data-a=auto-1]")).to_have_attribute("aria-checked", "false")
-            for hidden in ("trash", "discard"):  # pas encore côté serveur
-                self.assertEqual(page.locator(f"[data-a={hidden}]").count(), 0)
-            page.click(f"[data-a=select-{epee.name}]")
-            expect(page.locator("h1")).to_have_text("Épée")
-            self.assertEqual(page.input_value("[name=description]"), "")
-            page.fill("[name=description]", "Une épée")
-            page.click(f"[data-a=select-{coffre.name}]")
-            expect(page.locator("h1")).to_have_text("Coffre")
-            # Une saisie non validée survit aux lectures du serveur ; un nouvel objet s'affiche même au milieu d'un geste.
-            page.fill("[name=count]", "7")
-            projects.update(epee, version=2)
-            page.wait_for_timeout(1300)
-            self.assertEqual((page.input_value("[name=count]"), card(coffre)["settings"]["PROPOSALS"]), ("7", 5))
-            page.fill("[name=count]", "5")
-            page.click("#model")
-            page.evaluate("slug => { select = selectObject(slug); gesture = true }", epee.name)
-            expect(page.locator("h1")).to_have_text("Épée")
-            page.evaluate("gesture = false")
-            self.assertEqual(page.input_value("[name=description]"), "Une épée")
-            page.click(f"[data-a=select-{coffre.name}]")
-            expect(page.locator("h1")).to_have_text("Coffre")
-            page.set_viewport_size({"width": 390, "height": 800})
-            page.click(".drawerButton")
-            page.click(f"[data-a=select-{coffre.name}]")  # déjà affiché : le tiroir se ferme quand même
-            expect(page.locator(".library.open")).to_have_count(0)
-            page.set_viewport_size({"width": 1440, "height": 900})
-            self.assertFalse(server.queue.jobs)
-            untouched = (epee / "objet.json").read_bytes()
-
-            # Fermer, rouvrir : tout est retrouvé.
-            page.close()
-            page = visit()
-            expect(page.locator("h1")).to_have_text("Coffre")
-            self.assertEqual(page.input_value("[name=description]"), "Un coffre <b>en chêne</b>")
-            expect(page.locator(".refEditor img")).to_have_count(2)
-            self.assertTrue(page.evaluate("[...document.images].every(i => i.naturalWidth)"))
-
-            # Exécuter jusqu'à l'étape sans Auto.
-            page.click("[data-a=start-0]")
-            pill("À valider")
-            self.assertTrue(page.title().startswith("À toi"))
-            self.assertEqual(series(coffre)[0]["proposals"], 5)
-            self.assertEqual((epee / "objet.json").read_bytes(), untouched)
-            self.assertEqual(page.locator(".live [data-a=stop]").count(), 0)  # rien ne tourne : la question attend sur le disque
-
-            # Coffre attend son héros pendant qu'Épée calcule.
-            page.click("[data-a=services]")
-            page.click("dialog [data-a=notifications]")
-            expect(page.locator("dialog [data-a=notifications]")).to_have_attribute("aria-checked", "true")
-            page.click("dialog [data-a=close] >> nth=0")
-            page.evaluate("document.hasFocus = () => false")
-            page.click(f"[data-a=select-{epee.name}]")
-            page.click("[data-a=start-0]")
-            page.wait_for_function("told.length")
-            self.assertEqual(page.evaluate("told"), [["À valider · Épée", "Choisis le héros"]])  # rien sur Coffre, qui attendait déjà
-            page.evaluate("delete document.hasFocus")
-            answer("pick-1", "keep")
-            expect(page.locator("#step1.live .pill")).to_have_text("À valider")
-            self.assertEqual(page.locator(".live [data-a=stop]").count(), 1)  # celle-ci retient un GPU
-            answer("reply-drive")
-            pill("En cours")
-
-            # Deux autres en file, par lot, puis réordonnés dans Suivi.
-            [canon, bouclier], [hache] = self.ready("Canon", "Bouclier"), self.create("Hache")
-            page.click("[data-a=selection]")
-            for asset in (canon, bouclier, coffre):
-                page.click(f"[data-a=mark-{asset.name}]")
-            page.click("[data-a=batch]")
-            expect(page.locator("dialog")).to_contain_text("2 prêts")
-            page.click("dialog [data-a=enqueue]")
-            expect(page.locator(".workGroup.queued .work")).to_have_count(2)
-            expect(page.locator(".workGroup.queued")).to_contain_text("Colab occupé par « Épée »")
-            page.click(f"[data-a=up-{bouclier.name}]")
-            expect(page.locator(".workGroup.queued .work").first).to_contain_text("Bouclier")
-            page.click(f"[data-a=removeQueue-{bouclier.name}]")
-            expect(page.locator(".workGroup.queued .work")).to_have_count(1)
-            sections = "[...document.querySelectorAll('.workGroup')].map(g => [g.className.split(' ')[1], g.querySelector('.job').title])"
-            self.assertEqual(page.evaluate(sections), [["waiting", "Coffre"], ["running", "Épée"], ["queued", "Canon"]])
-
-            # Le serveur redémarre : tout est retrouvé, et rien ne part avant « Reprendre la file ».
-            self.restart()
-            expect(page.locator(".workGroup.queued")).to_contain_text("File en pause")
-            self.assertEqual(page.evaluate(sections), [["waiting", "Coffre"], ["queued", "Épée"]])
-            self.assertEqual(self.data()["queue"], [epee.name, canon.name])
-            page.click("[data-a=continue]")
-            page.click(f"[data-a=decide-{epee.name}]")
-            page.click("dialog [data-a=reply-drive]")
-            page.click(f"[data-a=haltAsk-{epee.name}]")
-            page.click("dialog [data-a=halt]")
-            page.click(f"[data-a=decide-{canon.name}]")  # le suivant est parti seul
-            page.click("dialog [data-a=close] >> nth=0")
-            self.assertEqual(self.state(epee)[0], "stopped")
-            self.order("stop", canon)  # il rend Colab
-            untouched = (epee / "objet.json").read_bytes()
-            page.click(f"[data-a=decide-{coffre.name}]")
-            expect(page.locator("dialog")).to_contain_text("Idée <b>4</b>")  # affiché tel quel
-            page.click("dialog [data-a=pick-1]")
-            page.click("dialog [data-a=pick-4]")
-            expect(page.locator("dialog [data-a=keep]")).to_contain_text("Créer 2 variantes")
-            page.click("dialog [data-a=pick-1]")
-            page.click("dialog [data-a=keep]")
-            page.evaluate("location.hash = 'pipeline'")
-            pill("Prête")
-            self.assertEqual(page.evaluate("liveStep()"), 1)
-
-            # Arrêter pendant le calcul, puis reprendre. Pendant ce temps, Bouclier est détouré : ni l'un ni l'autre ne s'en ressent.
-            page.click("[data-a=start-1]")
-            pill("À valider")
-            answer()
-            self.assertEqual(page.get_attribute("dialog a", "href"), "https://accounts.google.com/accord")
-            page.click("dialog [data-a=reply-drive]")
-            pill("En cours")
-            expect(page.locator("footer")).to_contain_text("TRELLIS.2 calcule")
-            (bouclier / "hero_cut.png").rename(bouclier / "hero.png")
-            (bouclier / "lent").touch()
-            page.evaluate("location.hash = 'suivi'")
-            running = page.locator(".workGroup.running .work")
-            for stopped, other in ((bouclier, coffre), (coffre, bouclier)):
-                self.order("start", bouclier, step=0)
-                expect(running).to_have_count(2)
-                expect(page.locator(".workGroup.running")).to_contain_text("Détourage")
-                expect(page.locator(".workGroup.running")).to_contain_text("TRELLIS.2")
-                page.click(f"[data-a=haltAsk-{stopped.name}]")
-                page.click("dialog [data-a=halt]")
-                expect(running).to_have_count(1)
-                self.assertEqual((self.state(stopped)[0] in ("ready", "stopped"), self.state(other)[0]), (True, "running"))
-            self.order("stop", bouclier)
-            page.evaluate("location.hash = 'pipeline'")
-            page.evaluate("slug => selectObject(slug)", coffre.name)
-            pill("Arrêtée")
-            self.assertTrue((coffre / "gpu_rendu").exists())
-            (coffre / "vite").touch()
-            page.click(".live [data-a=resume]")
-            pill("À valider")
-            answer("reply-drive")
-            expect(page.locator("#step2.live .pill")).to_have_text("À valider")
-            self.assertIn("/hero?", page.evaluate("pic('hero')"))  # le héros détouré, pas la proposition
-            answer("face-left", "front")
-            expect(page.locator(".live .notice")).to_contain_text("Garde celles")
-            answer("redo-top", "views")
-            page.wait_for_function("data.asset.views.find(v => v.id === 'top').attempts.length === 2")
-            answer("views")
-            expect(page.locator(".progress")).to_contain_text("4 / 4")
-            self.assertEqual(load_json(coffre / "views/cameras.json")["turn"], -90)
-            self.assertEqual((epee / "objet.json").read_bytes(), untouched)
-
-            # Les réglages d'une étape finie sont ceux qui ont servi, et un autre héros archive la suite.
-            page.click("[data-a=expand-3] >> nth=0") if not page.is_visible("#step3 .detail") else None
-            page.click("[data-a=settings-3]")
-            expect(page.locator("#step3 .settingsGrid")).to_contain_text("GPT-6.3 Astra")
-            page.click("#step3 .limits summary")
-            expect(page.locator(".quotas")).to_contain_text("59 %")
-            self.used = 60
-            page.evaluate("{ const now = Date.now; Date.now = () => now() + 15_000 }")  # relues après 15 s
-            expect(page.locator(".quotas")).to_contain_text("60 %")
-            self.assertTrue(page.evaluate("$('.limits').open"))  # redessiner ne la referme pas
-            page.click("[data-a=gallery] >> nth=0")
-            page.click("dialog [data-a=pick-2]")
-            page.click("dialog [data-a=replaceAsk]")
-            self.assertIn("Reconstruction", page.inner_text(".affected"))
-            page.click("dialog [data-a=replace]")
-            pill("Prête")
-            self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.passes.length]"), [2, 0])
-            self.assertTrue((coffre / "archives/reprise_01/rebuild/model.glb").is_file())
-
-            # Ouvrir la copie d'un projet toujours en place : la page demande quoi en faire.
-            copy = root.with_name("Copie")
-            shutil.copytree(root, copy)
-            page.click("[data-a=projects]")
-            page.click("dialog [data-a=openFolder]")
-            page.fill("dialog [name=path]", str(root / "absent"))
-            page.click("dialog .primary")
-            expect(page.locator("#toast")).to_contain_text("n'est pas un projet")
-            page.fill("dialog [name=path]", str(copy))  # la fenêtre est restée ouverte
-            page.click("dialog .primary")
-            expect(page.locator("dialog")).to_contain_text(str(root))
-            page.click("dialog .primary")
-            expect(page.locator("dialog")).to_be_hidden()
-            self.assertEqual(len(projects.roots()), 2)
-            expect(page.locator(".objectRow")).to_have_count(5)
-            self.assertNotEqual(page.evaluate("data.project"), self.project)
-
-            for screen in ("suivi", "atelier", "pipeline"):
-                page.evaluate("name => location.hash = name", screen)
-                expect(page.locator("nav [aria-current]")).to_contain_text(screen.capitalize())
-
-            # Un réglage refusé reprend sa valeur ; une saisie faite sans serveur n'est pas perdue.
-            page.click("[data-a=services]")
-            self.assertEqual(page.input_value("dialog [name=agy]"), config.AGY)
-            page.fill("dialog [name=blender]", "absent")
-            page.press("dialog [name=blender]", "Tab")
-            expect(page.locator("#toast")).to_contain_text("introuvable")
-            expect(page.locator("dialog [name=blender]")).to_have_value(config.BLENDER)
-            page.click("dialog [data-a=close] >> nth=0")
-            page.click(".objectRow >> nth=4 >> .asset")
-            expect(page.locator("h1")).to_have_text("Hache")
-            port = self.http.server_port
-            self.http.shutdown()
-            self.http.server_close()
-            page.fill("[name=description]", "Une hache courte")
-            expect(page.locator("footer")).to_contain_text("ne répond pas")
-            self.http = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
-            threading.Thread(target=self.http.serve_forever, daemon=True).start()
-            self.addCleanup(self.http.server_close)
-            self.addCleanup(self.http.shutdown)
-            expect(page.locator("#saveStatus")).to_have_text("Enregistré")
-            self.assertEqual(card(projects.assets_in(copy)[4])["description"], "Une hache courte")
-            self.assertEqual(errors, [])
-            browser.close()
-
-
-if __name__ == "__main__":
-    unittest.main()
+        def choose(step, action, file):
+            page.click(f"[data-a=stepMenu-{step}]")
+            page.click(f"dialog [data-a={action}]")
+            page.set_input_files("#importFile", self.folder / file)
+        choose(1, "importRaw", "brut.glb")
+        page.wait_for_selector("#importPreview canvas")
+        expect(page.locator("dialog")).to_contain_text("Rien ne démarre")
+        page.click("dialog .primary")
+        expect(page.locator("#step2.live .pill")).to_have_text("Prête")
+        choose(0, "importHero", "détouré.png")
+        expect(page.locator("#importNote")).to_contain_text("Déjà détourée")
+        page.click("dialog .primary")
+        page.wait_for_function("data.asset.heroes.some(h => h.name === 'détouré')")
+        self.assertEqual(page.evaluate("data.asset.steps.map(s => s.status)"), ["done", "ready", "blocked", "blocked"])  # l'ancien brut dépendait de l'ancien héros
+        choose(1, "importRaw", "brut.glb")
+        page.click("dialog .primary:enabled")
+        expect(page.locator("#step2.live .pill")).to_have_text("Prête")
+        page.click("[data-a=expand-1] >> nth=0")
+        page.click("#step1 [data-a=rawModel]")
+        page.wait_for_selector("dialog .model canvas")
+        self.assertTrue(self.idle())
+        self.assertEqual(self.errors, [])

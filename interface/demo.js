@@ -1,7 +1,6 @@
 'use strict'
 // La simulation, sans serveur, pour essayer la page et la tester : `send` reçoit ses réponses et modifie `data`.
 const DEMO = true
-const LATER = new Set() // la démo montre tout ; voir live.js
 const inHours = (hours) => Date.now() / 1000 + hours * 3600
 data.limits = {
   ChatGPT: { windows: [{ name: '5 h', used: 71, reset: inHours(3) }, { name: 'Semaine', used: 59, reset: inHours(120) }] },
@@ -11,14 +10,17 @@ data.limits = {
 // Les scénarios restent immobiles jusqu’à un geste. Seuls les calculs déclenchés par ce geste avancent.
 const MOMENTS = {
  multi:'Plusieurs objets actifs', empty:'Projet vide', coffre:'Coffre arrêté', hero:'Galerie de héros', error:'Erreur de connexion',
- library:'Bibliothèque de 100 objets', paused:'File après un redémarrage',
+ library:'Bibliothèque de 100 objets', paused:'File après un redémarrage', gpu:'GPU à vérifier',
  draft:'01 · Brouillon incomplet', blocked:'02 · Prérequis manquant', ready:'03 · Prête', queued:'04 · En file',
  raw:'05 · En cours', views:'06 · À valider', stopping:'07 · Arrêt en cours', stopped:'08 · Arrêtée', failed:'09 · Échec', done:'10 · Terminée',
  long:'Titre très long', twins:'Deux titres identiques', missing:'Image absente', bare:'Aucune référence',
  login:'Connexion à Flow', drive:'Accès à Drive', front:'Avant de l’objet', paint:'Peinture des vues', exceptions:'Vues à corriger', rebuild:'Reconstruction',
 }
+const GPU_UNSURE = 'Google ne confirme pas que le GPU Colab est rendu : il tourne peut-être encore. Aucun autre ne sera demandé avant ta vérification, sur Colab, dans « Gérer les sessions ».'
 let moment = 'multi', serial=0, draining=false // draining : la file avance
 const timers = new Map()
+const archives = new Map() // reprises de chaque objet, avec l’état à remettre en place
+let onDrive = [] // ce que la démo prétend trouver sur Drive
 const interrupted = new Map()
 const drawing = new Map() // série en cours : ce qui a été demandé, et l’état des étapes à rendre après
 const states = {
@@ -28,11 +30,12 @@ const states = {
  error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
 }
 // Comme TOOLS (pipeline.py) et PARALLEL (config.py), sans Gemini : ici, les idées et les images ne font qu’un.
-const PARALLEL={Flow:1,'Détourage':1,Colab:1,Blender:3,Agent:1}
-const tool=a=>[a.run.hero&&!a.run.extra?'Détourage':'Flow','Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
+const PARALLEL={Flow:3,'GPU local':1,Colab:1,Blender:3,Agent:1}
+const tool=a=>[a.run.hero&&!a.run.extra?'GPU local':'Flow',a.settings.where==='local'?'GPU local':'Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
 const users=a=>data.assets.filter(b=>b!==a&&busy(b)&&tool(b)===tool(a))
 const free=a=>users(a).length<PARALLEL[tool(a)]
 function reason(a){
+ if(data.held&&tool(a)==='Colab')return 'Colab en pause, à vérifier'
  if(data.paused)return 'File en pause'
  return tool(a)+' occupé'+(free(a)?'':' par '+users(a).map(b=>`« ${b.name} »`).join(', '))
 }
@@ -55,7 +58,7 @@ function stage(a,i,status,finished=0,question){
    s.reason=reason(a)
    data.queue.push(a.slug)
  }
- if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
+ if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':a.settings.where==='local'?'TRELLIS.2':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
  if(status==='error'){
    s.message='Flow est resté inaccessible pendant 5 min. Reconnecte-toi à Google. Les rendus argile sont conservés.'
    log(a,s.message,'Flow','error')
@@ -81,6 +84,7 @@ function sample(name,state,thumb=null,extra={}){
  if(status==='done') a.run.ended=Date.now()/1000
  a.steps.forEach((s,j)=>stage(a,j,j<i?'done':'blocked'))
  stage(a,i,status,finished,question)
+ a.run.reference=a.thumb
  data.assets.push(a)
  return a
 }
@@ -90,14 +94,26 @@ function becomeGroup(a){
  a.steps=[{...a.steps[0],status:'done',tasks:a.steps[0].tasks.slice(0,2)}]
  a.run.hero=null
 }
+/** Garde les résultats que la suite va remplacer, à partir de l’étape `step`. */
+function archive(a,step){
+ const steps=[0,1,2,3].filter(i=>i>=step&&(a.steps[i].status==='done'||i===3&&a.run.pass))
+ if(!steps.length)return
+ const {passes,critiques,report,views,thumb,heroes,series,description,references,run}=a
+ const state=structuredClone({steps:a.steps,passes,critiques,report,views,thumb,heroes,series,description,references,run})
+ if(state.steps[3].status==='running')state.steps[3].status='stopped'
+ archives.set(a,[{id:'reprise_'+pad(++serial),date:Date.now()/1000,steps,gallery:!step,passes:passes.length,score:passes.at(-1)?.score??null,model:run.model,used:{...a.settings},picture:imageURL(run.pass?'r'+run.pass:a.thumb,a),blocker:null,state},...archives.get(a)??[]])
+}
 function goTo(name){
  for(const timer of timers.values())clearTimeout(timer)
  timers.clear()
  interrupted.clear()
  drawing.clear()
+ archives.clear()
+ onDrive=[{key:'coffre-1a2b3c-00aa11bb',name:'Coffre',size:48e6,kept:null},{key:'golem-4d5e6f-22cc33dd',name:'Golem de forge',size:51e6,kept:null},{key:'belier-7a8b9c-44ee55ff',name:'Bélier cuirassé',size:2e6,kept:'calcul en cours ou en file'}]
  moment=name
  data.queue=[]
- data.paused=name==='paused'
+ data.held=name==='gpu'?GPU_UNSURE:null
+ data.paused=['paused','gpu'].includes(name)
  draining=false
  data.assets=[]
  data.projects=[{id:'forge',name:'Forge mécanique',folders:[],path:'~/Projets/Forge',output:''},{id:'ruins',name:'Ruines antiques',folders:[],path:'~/Projets/Ruines',output:''}]
@@ -126,6 +142,11 @@ function goTo(name){
    sample('Duelliste solaire','ready')
    stage(data.assets[2],0,'queued')
    sample('Colosse des abysses','error','p4')
+ }else if(name==='gpu'){
+   stage(sample('Coffre','raw','p5'),1,'error',3)
+   data.assets[0].steps[1].message=GPU_UNSURE
+   sample('Canon léger','queued','p5')
+   sample('Golem de forge','views','p7')
  }else if(name!=='empty'){
    const state=({coffre:'stopped',failed:'error',bare:'ready',long:'rebuild',missing:'hero',twins:'ready',exceptions:'views',blocked:'draft'})[name]??name
    const title=name==='coffre'||name==='twins'?'Coffre':name==='long'?'Éclaireur des profondeurs de la forge mécanique, série spéciale avec armure renforcée et deux canons de siège déployables':'Robot guerrier'
@@ -164,11 +185,15 @@ function settle(a,i){
  const next=liveStep(a)
  if(next>i)stage(a,next,'ready')
 }
+/** Les tâches du brut suivent l’endroit où il est calculé. */
+function place(a){
+ a.steps[1].tasks=a.settings.where==='local'?['TRELLIS.2','Allègement']:[...EXAMPLE.steps[1].tasks]
+}
 function compute(a,i,op){
  stage(a,i,'running',op)
  if(i===0)later(a,()=>finish(a,0),1200)
  if(i===1){
-   a.run.gpu=a.settings.gpu.split(' ')[0]
+   a.run.gpu=a.settings.where==='local'?'cette machine':a.settings.gpu.split(' ')[0]
    later(a,()=>finish(a,1))
  }
  if(i===2)later(a,()=>{
@@ -199,7 +224,7 @@ function start(a){
    if(a.run.hero)return compute(a,0,3)
    stage(a,0,'running')
    later(a,()=>{addSeries(a,{...a,...a.settings});stage(a,0,'waiting',2,'hero')},1500)
- }else if(i===1)stage(a,1,'waiting',2,'drive')
+ }else if(i===1)a.settings.where==='local'?compute(a,1,0):stage(a,1,'waiting',2,'drive')
  else if(i===2)a.run.front?compute(a,2,2):stage(a,2,'waiting',1,'front')
  else {a.run.agent=a.settings.agent;compute(a,3,0)}
 }
@@ -235,7 +260,7 @@ function retain(a,number){
  const series=a.series.find(s=>s.id===hero.series)
  a.run.hero=number
  a.run.imageModel=series.model??null
- a.thumb=hero.image
+ a.thumb=a.run.reference=hero.image
  a.description=series.description||a.description
  a.references=series.references.slice()
  stage(a,0,'ready',3)
@@ -249,7 +274,7 @@ const replies={
   data.project=project
   data.asset=a??library()[0]??null
  },
- // project : name pour un projet vide, ou output pour le projet ouvert. path y est rappelé, sans pouvoir changer.
+ // project : name pour un projet vide, ou output pour le projet ouvert.
  project(a,{name,output}){
   if(name){
     data.projects.push({name,id:'p'+(++serial),folders:[],path:'~/Projets/'+name,output:''})
@@ -279,12 +304,48 @@ const replies={
    if(runStatus(a)!=='queued')stage(a,0,a.description.trim()?'ready':'draft')
   }
  },
- // trash : trashed vrai retire l’objet, faux le restaure sans le relancer.
- trash(a,{trashed}){
-  if(runStatus(a)==='queued')unqueue(a)
-  a.trashed=trashed
-  if(trashed&&data.asset===a)data.asset=library()[0]??null
+ // relocate : path du nouveau dossier. Le serveur répond { old: l’ancien dossier }, resté intact ; removeOld le supprime.
+ relocate(a,{path}){
+  const old=project().path
+  project().path=path
+  movedForm(old)
  },
+ removeOld(){notify('Ancien dossier supprimé.')},
+ // trash : refusé pendant un calcul. variants vrai emmène aussi les variantes d’un groupe. untrash les ramène ensemble, sans rien relancer.
+ trash(a,{variants}){
+  for(const one of [a,...variants?data.assets.filter(b=>b.parent===a.slug&&!b.trashed):[]]){
+   if(busy(one))return notify(`« ${one.name} » est en cours de calcul : arrête-le d’abord.`)
+  }
+  for(const one of [a,...variants?data.assets.filter(b=>b.parent===a.slug&&!b.trashed):[]]){
+   if(runStatus(one)==='queued')unqueue(one)
+   Object.assign(one,{trashed:true,trashedWith:one===a?null:a.slug})
+  }
+  for(const one of data.assets)if(!variants&&one.parent===a.slug)Object.assign(one,{parent:null,formerly:a.slug})
+  if(data.asset.trashed)data.asset=library()[0]??null
+ },
+ untrash(a){
+  for(const one of data.assets){
+   if(one===a||one.trashedWith===a.slug)one.trashed=false
+   if(one.formerly===a.slug)one.parent=a.slug
+  }
+ },
+ // emptyTrash : tout le projet. purge : les archives de l’objet. Les deux sont définitifs.
+ emptyTrash(a,{project}){data.assets=data.assets.filter(b=>b.project!==project||!b.trashed)},
+ purge(a){archives.delete(a)},
+ // cleanDrive : keys lues par ask('drive'). Un refus dit ce qui reste.
+ cleanDrive(a,{keys}){onDrive=onDrive.filter(one=>!keys.includes(one.key))},
+ // restore : archive = id d’une reprise lue par ask('history'). Ce qu’elle remplace est archivé, et rien ne démarre.
+ restore(a,{archive:id}){
+  const list=archives.get(a),one=list.find(b=>b.id===id),run=a.run.id+1
+  clearTimeout(timers.get(a))
+  if(runStatus(a)==='queued')unqueue(a)
+  archives.set(a,list.filter(b=>b!==one))
+  archive(a,one.steps[0])
+  Object.assign(a,structuredClone(one.state),{version:a.version+1})
+  a.run.id=run
+ },
+ // export : refait la copie du modèle livré dans le dossier de sortie.
+ export(a){a.run.exported=true},
  // duplicate : step = indice de départ, ou pass = passe à conserver. La copie est indépendante et ne lance rien.
  duplicate(a,{step,pass}){
   const copy=structuredClone(a)
@@ -296,7 +357,7 @@ const replies={
   if(step===0)copy.heroes=copy.series=[]
  },
  // settings : changes contient uniquement les champs modifiés de l’objet.
- settings(a,{changes}){Object.assign(a.settings,changes)},
+ settings(a,{changes}){Object.assign(a.settings,changes);if(changes.where)place(a)},
  // machine : changes contient les préférences partagées.
  machine(a,{changes}){Object.assign(data.machine,changes)},
  // auto : step (1 à 3), enabled (booléen), sans départ rétroactif.
@@ -318,6 +379,7 @@ const replies={
  // continue : la file repart. Rien ne le fait à la place de l’utilisateur.
  continue(){
   data.paused=false
+  data.held=null
   draining=true
  },
  // login et drive : autorisation simulée pour la cible, sans identifiant de connexion.
@@ -363,7 +425,7 @@ const replies={
  // importHero : file = { name, url } vérifié par la page, cut vrai si l’image est déjà détourée, description pour les vues.
  // Le héros précédent et sa suite sont archivés. Un brut importé avant lui est gardé. Rien ne démarre.
  importHero(a,{file,cut,description}){
-  if(a.run.hero)resetFrom(a,0)
+  if(a.run.hero){archive(a,0);resetFrom(a,0)}
   else if(runStatus(a)==='queued')unqueue(a)
   const number=Math.max(0,...a.heroes.map(h=>h.number))+1,id=a.series.length+1
   a.series.push({id,mode:'import',file,cut,description,references:[],count:1})
@@ -374,6 +436,7 @@ const replies={
  },
  // importRaw : file = { name, url } vérifié par la page. L’ancien brut et sa suite sont archivés. Rien ne démarre.
  importRaw(a,{file}){
+  archive(a,1)
   resetFrom(a,1)
   a.run.raw=file
   settle(a,1)
@@ -401,6 +464,7 @@ const replies={
  },
  resume(a){
   const i=liveStep(a),s=interrupted.get(a)??a.steps[i]
+  if(tool(a)==='Colab')data.held=null // il a vérifié
   if(drawing.has(a))draw(a)
   else if(s.question)a.steps[i]={...s}
   else if(i===0&&!a.run.hero)start(a)
@@ -408,10 +472,11 @@ const replies={
   log(a,'Travail repris')
  },
  // rerun : étape step et nouveaux settings à appliquer après confirmation.
- rerun(a,{step,settings}){resetFrom(a,step);a.settings=settings;if(runStatus(a)==='ready')start(a)},
+ rerun(a,{step,settings}){archive(a,step);resetFrom(a,step);a.settings=settings;place(a);if(runStatus(a)==='ready')start(a)},
  // restart : numéro pass et message facultatif pour l’agent.
  restart(a,{pass,message}){
   clearTimeout(timers.get(a))
+  archive(a,3)
   truncate(a,pass)
   a.run.id++
   stage(a,3,'running',1)
@@ -441,6 +506,20 @@ function corner(){
  const a=data.asset,borrowed=a&&!a.group&&a.thumb!=='p2'&&a.steps[1].status==='done'
  return `<div class="online row"><i></i>Démo ${borrowed?'<span class="borrowed">· Rendus empruntés au Robot guerrier</span> ':''}${listButton('moment','Scénario',moment,Object.entries(MOMENTS).map(([value,text])=>({value,text})),name=>send('scenario',{name}))}</div>`
 }
+// Ce que le serveur n’envoie qu’à la demande, en octets et en secondes. Mêmes noms que ses adresses.
+const readings={
+ data:({asset})=>({asset:findAsset(asset)}),
+ // gallery : les propositions reviennent aussi. blocker : pourquoi cette reprise ne peut pas être restaurée.
+ history:({asset})=>archives.get(findAsset(asset))??[],
+ storage({project}){
+  const mine=data.assets.filter(a=>a.project===project),trashed=mine.filter(a=>a.trashed).length
+  const kept=mine.filter(a=>!a.trashed&&archives.get(a)?.length).map(a=>({asset:a.slug,archives:archives.get(a).length*12e7}))
+  return {results:(mine.length-trashed)*2e8,archives:kept.reduce((sum,one)=>sum+one.archives,0),trash:trashed*2e8,trashed,assets:kept}
+ },
+ // kept : pourquoi ce calcul doit rester. others : ce qui n’est pas reconnu, et que rien ne touche.
+ drive:()=>({items:onDrive,others:2}),
+}
+const ask=async(name,params)=>readings[name](params)
 async function modelBytes(){ // le même modèle pour tous les objets
  await loadScript('media/robot.js')
  return Uint8Array.from(atob(window.robotGLB),c=>c.charCodeAt(0)).buffer

@@ -98,12 +98,13 @@ function provider(name) {
 }
 icons.Trash = '<path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/>'
 
-const MODES = { ideas: 'Idées avec Gemini', direct: 'Prompt direct' }
+const CHOICES = { ideas: 'Idées avec Gemini', direct: 'Prompt direct', local: 'Cette machine', colab: 'Colab' }
+const COLAB_ONLY = ['gpu', 'texture', 'faces'] // sans effet sur un brut calculé ici
 function segments(key, label, options) {
   const agent = key === 'agent'
   const choices = options.map((value, i) => {
-    const text = agent ? provider(value) + value : MODES[value] ?? +value / 1024 + 'K'
-    const title = key === 'mode' ? '' : agent ? ['ChatGPT · Codex', 'Claude · Claude Code', 'Gemini · Antigravity'][i] : value + ' px'
+    const text = agent ? provider(value) + value : CHOICES[value] ?? +value / 1024 + 'K'
+    const title = CHOICES[value] ? '' : agent ? ['ChatGPT · Codex', 'Claude · Claude Code', 'Gemini · Antigravity'][i] : value + ' px'
     return btn('choose-' + key + '-' + i, '', text, '', title, pressed(values()[key] === value))
   })
   return `<div class="segments ${key}" role="group" aria-label="${label}">${choices.join('')}</div>`
@@ -133,7 +134,7 @@ function field(key) {
   if(key==='autoViews')return setting(key,toggle('validate','Valider automatiquement les vues conformes',value))
   let input
   if (['agentModel', 'effort'].includes(key)) input = agentList(key, label)
-  else if (['mode', 'texture', 'clay'].includes(key)) input = segments(key, label, options)
+  else if (['mode', 'where', 'texture', 'clay'].includes(key)) input = segments(key, label, options)
   else if (options) {
     const choices = options.map((item) => {
       const text = item.replace('_cascade', ' · Cascade')
@@ -178,6 +179,7 @@ const HELP={
  model:'Flow utilise ce modèle pour les propositions puis pour les vues. Un modèle de repli peut être utilisé si le quota est atteint.',
  count:'Nombre maximal d’images par série. Chaque essai consomme une génération Flow.',
  cut:'Isole le héros avant la 3D. Un modèle lourd peut dépasser la mémoire graphique.',
+ where:'Cette machine : sans attente ni accord Drive, forme seule sans couleurs, et ta carte graphique est occupée pendant le calcul. Colab : GPU loué, avec texture, mais il faut parfois attendre longtemps.',
  gpu:'Colab essaie les GPU dans cet ordre. Le premier disponible est retenu.',
  quality:'Une résolution élevée conserve davantage de petits volumes et demande plus de mémoire.',
  texture:'Taille de la texture du brut. La reconstruction utilise sa propre palette.',
@@ -223,10 +225,11 @@ function frozen(i){
 function settingsGrid(i,locked=false){
  const a=data.asset,finished=a.steps[i].status==='done'
  const keys=[...(!i&&(revision||locked)?['mode']:[]),...STEP_UI[i].settings] // avant le premier départ, le mode est au-dessus de la description
- const fields=keys.filter(key=>key in a.settings).map(key=>{
+ const local=(finished&&a.used?a.used:revision?.settings??a.settings).where==='local'
+ const fields=keys.filter(key=>key in a.settings&&!(local&&COLAB_ONLY.includes(key))).map(key=>{
   if(!locked&&!(key in frozen(i)))return field(key)
   const value=frozen(i)[key]??(finished&&a.used?a.used[key]??'Non renseigné':a.settings[key])
-  const text=key==='agentModel'?modelName(value):key==='mode'?MODES[value]??value:key==='autoViews'?value?'Activée':'Désactivée':value
+  const text=key==='agentModel'?modelName(value):['mode','where'].includes(key)?CHOICES[value]??value:key==='autoViews'?value?'Activée':'Désactivée':value
   return setting(key,`<output>${safe(text)}</output>`)
  }).join('')
  return `<div class="inline settingsGrid">${fields}</div>

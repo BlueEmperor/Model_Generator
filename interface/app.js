@@ -42,7 +42,7 @@ const QUESTIONS = {
 // Ce que la page ajoute à chaque étape : icône, réglages et bouton des trois premières.
 const STEP_UI = [
   { icon: 'Images', settings: ['model', 'count', 'cut'], action: 'gallery', actionLabel: 'Choisir le héros' },
-  { icon: 'Box', settings: ['gpu', 'quality', 'texture', 'faces'], action: 'viewer-raw', actionLabel: 'Voir le brut' },
+  { icon: 'Box', settings: ['where', 'gpu', 'quality', 'texture', 'faces'], action: 'viewer-raw', actionLabel: 'Voir le brut' },
   { icon: 'Scan', settings: ['clay', 'iou', 'autoViews'], action: 'faces', actionLabel: 'Vérifier les vues' },
   { icon: 'Boxes', settings: ['agent', 'agentModel', 'effort'] },
 ]
@@ -56,6 +56,7 @@ const FIELDS = {
   model: { label: 'Modèle d’image', options: ['Nano Banana 3', 'Nano Banana 2.1', 'Nano Banana 2 Lite'] },
   count: { label: 'Propositions', min: 1, max: 8 },
   cut: { label: 'Détourage' },
+  where: { label: 'Calcul du brut', options: ['local', 'colab'] },
   gpu: { label: 'Priorité GPU', options: ['L4 → A100', 'A100 → L4', 'L4', 'A100'] },
   texture: { label: 'Texture', options: ['1024', '2048', '4096'] },
   faces: { label: 'Faces cibles', min: 1000, max: 5000000 },
@@ -93,7 +94,7 @@ const ic = (name, size = 17, cls = '') =>
   `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`
 /** `action` : une clé de ACTIONS, suivie si besoin de « -argument ». `label` est du HTML. */
 const btn = (action, icon, label = '', cls = '', title = '', attributes = '') =>
-  LATER.has(action.split('-')[0]) ? '' : `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${safe(action)}" ${title ? `title="${safe(title)}" aria-label="${safe(title)}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
+  `<button type="button" class="${cls} ${icon && !label ? 'icon' : ''}" data-a="${safe(action)}" ${title ? `title="${safe(title)}" aria-label="${safe(title)}"` : ''} ${attributes}>${icon ? ic(icon) : ''}${label}</button>`
 const pressed = (on) => `aria-pressed="${on}"`
 const mark = `<svg width="33" height="36" viewBox="0 0 36 38" fill="currentColor"><path d="M1 10 18 0l17 10-7 4L18 8l-10 6z"/><path d="M1 13l7 4v7l8.5 5V37L1 28zM35 13l-7 4v7l-8.5 5V37L35 28z"/><path d="m18 11 7.5 4.5-7.5 4.3-7.5-4.3zM10.5 18l6 3.5v5l-6-3.5zM25.5 18l-6 3.5v5l6-3.5z"/></svg>`
 const statusIcon = (status) => ic(STATUS[status].icon, 17, status === 'running' ? 'spin' : '')
@@ -192,10 +193,39 @@ function fileList() {
     `<p>objets/${safe(asset.slug)}/</p><div class="files">${files.map(([action, icon, path, note]) => btn(action, icon, `${path}<small>${note}</small>`)).join('') || '<p>Aucun fichier pour l’instant.</p>'}</div>${run.model ? btn('download', 'Download', 'Télécharger model.glb', 'primary') : ''}`,
   )
 }
+/** Une fenêtre dont le contenu est lu à la demande : `show` le met en forme. */
+async function lookup(title, name, params, show, cls) {
+  popup(title, '<p>Lecture en cours…</p>', cls)
+  const waiting = $('.dbody')
+  const body = await ask(name, params).then(show, (error) => {
+    console.warn(error)
+    return `<p>${name === 'drive' ? 'Drive ne répond pas' : 'Le serveur ne répond pas'}. Rien n’a été modifié.</p>${footer(btn('close', '', 'Fermer'), btn(name, 'RotateCcw', 'Réessayer', 'primary'))}`
+  })
+  if (waiting.isConnected) popup(title, body, cls)
+}
+let past = [] // les reprises montrées par l’historique
 function historyList() {
+  const asset = data.asset
   const pass = ({ score }, i) =>
     btn('pass-' + (i + 1), 'History', `Passe ${pad(i + 1)}<small>${percent(score)}</small>`)
-  popup(`Historique · ${safe(data.asset.name)}`, `<div class="files">${data.asset.passes.map(pass).join('') || `<p>${NO_PASS}</p>`}</div>`)
+  const reprise = ({ id, date, steps, used, passes, score, picture, blocker }) => {
+    const when = new Date(date * 1000).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+    const settings = steps.filter((i) => STEP_UI[i].settings.every((key) => key in used)).map((i) => safe(summary(i, used)))
+    const result = [passes && plural(passes, 'passe', 'passes'), score != null && percent(score)].filter(Boolean).join(' · ')
+    return `<article class="row past">${picture ? `<img src="${safe(picture)}" alt="">` : ''}<div class="grow"><b>Reprise ${safe(id.split('_')[1])} · ${when}</b>
+      <p>${steps.map((i) => safe(asset.steps[i].name)).join(' · ')}${result ? ' · ' + result : ''}</p>${settings.map((text) => `<small>${text}</small>`).join('')}
+      ${blocker ? `<p class="notice">${safe(blocker)}</p>` : ''}</div>${btn('archive-' + id, 'RotateCcw', 'Restaurer', 'border', '', blocker ? 'disabled' : '')}</article>`
+  }
+  lookup(`Historique · ${safe(asset.name)}`, 'history', { asset: asset.slug }, (list) => {
+    past = list
+    return `<div class="files">${asset.passes.map(pass).join('') || `<p>${NO_PASS}</p>`}</div>
+      <h3>Anciennes reprises</h3>${list.map(reprise).join('') || '<p>Rien n’a encore été remplacé sur cet objet.</p>'}`
+  })
+}
+function archiveForm(id) {
+  const { steps, gallery } = past.find((one) => one.id === id)
+  popup('Restaurer cette reprise ?', `<p>Reviennent : ${steps.map((i) => safe(data.asset.steps[i].name)).join(' · ')}. Ce qu’ils remplacent rejoint l’historique.</p>
+    ${consequences(steps[0], { images: gallery, launch: false })}${footer(cancel(), btn('restoreArchive-' + id, 'RotateCcw', 'Restaurer', 'primary'))}`)
 }
 function critiqueList() {
   const critique = ({ number, pass, text }) =>
@@ -209,6 +239,8 @@ Object.assign(STATUS,{
  stopping:{label:'Arrêt en cours',icon:'LoaderCircle'},
 })
 Object.assign(icons,{
+ Cloud:'<path d="M7 19a5 5 0 0 1-.6-9.9A6.5 6.5 0 0 1 19 10.6 4.3 4.3 0 0 1 18 19z"/>',
+ HardDrive:'<rect x="3" y="13" width="18" height="7" rx="2"/><path d="m3.6 13.6 3-8.2A2 2 0 0 1 8.500 4h7a2 2 0 0 1 1.900 1.400l3 8.200M7 16.500h.01M11 16.500h.01"/>',
  More:'<path stroke-width="4" d="M5 12h.01M12 12h.01M19 12h.01"/>',
  Search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
  Gear:'<circle cx="12" cy="12" r="3.3"/><path d="m9 4 1-2h4l1 2 2 1 2-.2 2 3.5-1.5 2v3.4l1.5 2-2 3.5-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3.5 1.5-2v-3.4L3 8.3l2-3.5 2 .2z"/>',
@@ -240,7 +272,7 @@ async function confirmAction(name,body={}){
  return refused
 }
 function header(){
- const count=interventions().length
+ const count=interventions().length+(data.held?1:0)
  const links=Object.entries(SCREENS).map(([name,icon])=>`<a href="#${name}" ${name===screen?'aria-current="page"':''}>${ic(icon,16)}${name[0].toUpperCase()+name.slice(1)}${name==='suivi'&&count?`<b aria-label="${count} interventions">${count}</b>`:''}</a>`)
  return `<header><div class="brand">${mark}<span>Model Generator</span><small>V2</small></div>
  <nav aria-label="Écrans">${links.join('')}</nav>
@@ -321,7 +353,7 @@ function render(){
    latestPass=a.run.pass
    if(+reference.slice(1)>a.passes.length)reference='hero'
  }
- document.title=(interventions().length?'À toi · ':'')+'Model Generator'
+ document.title=(interventions().length||data.held?'À toi · ':'')+'Model Generator'
  preserving(()=>{
   app.innerHTML=header()+({pipeline,suivi,atelier:()=>a&&!a.group?atelier():welcome()}[screen]())+dock()+(consoleTab?consolePanel():'')
  })
@@ -334,7 +366,9 @@ const ACTIONS={
  console(){consoleTab='Activité';render()},
  log(tab){consoleTab=tab;render()},
  list:openList,
- files:fileList,history:historyList,critique:critiqueList,
+ files:fileList,history:historyList,archive:archiveForm,
+ restoreArchive:(archive)=>confirmAction('restore',{archive}),
+ critique:critiqueList,
  report:()=>popup('Rapport de l’agent',`<p class="plain">${safe(data.asset.report)}</p>`),
  image:(id)=>popup('Aperçu',`<div class="preview">${pic(id,'Aperçu')}</div>`,'wide'),
  faces:()=>faceGallery('flow'),filter:faceGallery,

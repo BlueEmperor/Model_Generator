@@ -1,0 +1,3 @@
+# Propre à cette machine : rien de ce dossier ne part dans git.
+*
+!.gitignore

@@ -1,9 +1,14 @@
-"""Étape 4 sans agent ; le contrôle et le bac à sable utilisent les vrais Blender et bwrap : uv run python -m unittest discover tests"""
+"""Étape 4 sans agent ; le contrôle et le bac à sable utilisent les vrais Blender et bwrap : uv run tests/lancer.py etape4"""
 
 import json
+import os
 import re
 import shlex
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -84,7 +89,7 @@ class Etape4(unittest.TestCase):
     def step(self, writes, code=0, expected=""):
         def fake_agent(asset, prompt):
             command = re.search("Commande de contrôle : (.*)", prompt)[1]
-            self.assertEqual(shlex.split(command)[1:], [str(config.ROOT / "check.py"), str(asset)])
+            self.assertEqual(shlex.split(command)[1:], [str(config.CODE / "check.py"), str(asset)])
             self.assertIn("« Cube / à l'échelle »", prompt)
             self.assertIn(expected, prompt)
             for name in writes:
@@ -131,11 +136,11 @@ class Etape4(unittest.TestCase):
         self.assertEqual({p.name for p in rebuild_dir.iterdir()}, {"passes", "build.py", "notes.md", "reprise.md"})
         self.assertEqual((rebuild_dir / "build.py").read_text(), "passe 2")
         self.assertEqual((rebuild_dir / "notes.md").read_text(), "notes de la passe 2")
-        archive = self.asset / "archives" / "rebuild_01"
+        archive = self.asset / "archives" / "reprise_01" / "rebuild"
         self.assertEqual((archive / "model.glb").read_text(), "fin")
         self.assertTrue((archive / "passes" / "003").is_dir())
 
-        self.assertEqual(json.loads((archive / "reglages.json").read_text()), {"AGENT": "codex"})
+        self.assertEqual(json.loads((archive.parent / "reglages.json").read_text()), {"AGENT": "codex"})
         for part in ("passe 002", "Affine la lame"):
             self.assertFalse(self.step(["notes.md"], expected=part))  # interrompu : la demande reste pour le lancement suivant
         rebuild.restart(self.asset, 2, "Affine la lame")  # recommencer : rien de l'essai abandonné ne reste
@@ -146,13 +151,36 @@ class Etape4(unittest.TestCase):
 
         rebuild.restart(self.asset, 2)  # dernière passe : les notes du moment sont gardées, la première archive aussi
         self.assertEqual((archive / "model.glb").read_text(), "fin")
-        self.assertTrue((self.asset / "archives" / "rebuild_03" / "model.glb").is_file())
+        self.assertTrue((self.asset / "archives" / "reprise_03" / "rebuild" / "model.glb").is_file())
         self.assertNotIn("Demande de l'utilisateur", (rebuild_dir / "reprise.md").read_text())
 
     def test_vues_manquantes(self):
         with patch.object(rebuild, "run_agent") as agent:
             rebuild.run([self.asset])
         agent.assert_not_called()
+
+    def test_arret(self):
+        """Arrêter pendant que l'agent travaille ferme tout ce qu'il a lancé, même détaché, et garde son travail."""
+        script = f"""
+import signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.path.insert(0, {str(config.CODE)!r})
+from pathlib import Path
+import config
+from steps import rebuild
+config.AGENTS["test"], config.AGENT = ["bash", "-c"], "test"
+rebuild.run_agent(Path({str(self.asset)!r}), "echo ok > rebuild/notes.md; setsid sleep 61.25 & sleep 61.25")
+"""
+        process = subprocess.Popen([sys.executable, "-c", script], start_new_session=True, stderr=subprocess.DEVNULL)
+        notes = self.asset / "rebuild" / "notes.md"
+        deadline = time.monotonic() + 15
+        while not notes.is_file() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGINT)
+        self.assertNotEqual(process.wait(10), 0)
+        time.sleep(0.5)
+        self.assertNotIn("sleep 61.25", subprocess.run(["ps", "-eo", "args="], capture_output=True, text=True).stdout.splitlines())
+        self.assertEqual(notes.read_text(), "ok\n")
 
     def test_bac_a_sable(self):
         """L'agent lit les consignes et ses références, rien d'autre, et n'écrit que dans rebuild/."""
@@ -163,10 +191,10 @@ class Etape4(unittest.TestCase):
         (self.root / "projet.json").write_text("{}")
         script = f"""
             test -r {rebuild.GUIDES}/reconstruction.md && test -r hero_cut.png || exit 1
-            for hidden in proposals archives objet.json ../../projet.json "{neighbour}" {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets; do
+            for hidden in proposals archives objet.json ../../projet.json "{neighbour}" {Path.home()}/.ssh {Path.home()}/.claude {config.ROOT}/notes {config.ROOT}/assets {config.ROOT}/donnees/projets.json; do
                 test -e "$hidden" && exit 2
             done
-            for forbidden in hero_cut.png {config.ROOT}/config.py {config.ROOT}/nouveau; do
+            for forbidden in hero_cut.png {config.CODE}/config.py {config.ROOT}/nouveau; do
                 touch $forbidden 2> /dev/null && exit 3
             done
             blender -b --version > rebuild/version.txt
@@ -177,7 +205,3 @@ class Etape4(unittest.TestCase):
         with patch.dict(config.AGENTS, {"test": ["bash", "-c"]}), patch.object(config, "AGENT", "test"):
             self.assertEqual(rebuild.run_agent(self.asset, script), 0)
         self.assertIn("Blender", (self.asset / "rebuild" / "version.txt").read_text())
-
-
-if __name__ == "__main__":
-    unittest.main()

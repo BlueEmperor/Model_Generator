@@ -1,8 +1,9 @@
-"""Projets, migration et clés Drive, sans réseau : uv run python -m unittest tests.test_projets"""
+"""Projets, migration et clés Drive, sans réseau : uv run tests/lancer.py projets"""
 
 import base64
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,14 +13,16 @@ from unittest.mock import patch
 from PIL import Image
 
 import config
+import jobs
 import migrate
 import pipeline
 import projects
 import server
 import settings
+import storage
 from contextlib import nullcontext
 
-from services import blender, colab, flow, sandbox
+from services import blender, colab, flow, sandbox, trellis_local
 from snapshot import live, snapshot
 from state import card, load_json, save_json, setting
 from steps import clay, rebuild, trellis, views
@@ -35,12 +38,12 @@ class Base(unittest.TestCase):
         vars(config).update(
             PROJECTS_DIR=self.root / "Mes projets", PROJECTS_FILE=self.root / "projets.json", SETTINGS_FILE=self.root / "reglages.json",
             AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high",  # pas les réglages de l'utilisateur
-            PROPOSALS=4, TRELLIS=config.TRELLIS | {"texture_size": 4096},
+            PROPOSALS=4, TRELLIS_ON="colab", TRELLIS=config.TRELLIS | {"texture_size": 4096},
         )
         silence = patch("builtins.print")
         silence.start()
         self.addCleanup(silence.stop)
-        self.queue = server.Queue()
+        self.queue = jobs.Queue()
 
     def project(self, name):
         id = projects.create(name)
@@ -83,6 +86,11 @@ class Projets(Base):
         forge, root = self.project("Forge")
         asset = self.asset(root)
         key = trellis._key(asset)
+        group, child = self.asset(root, "Groupe"), self.asset(root, "Variante")
+        projects.update(child, parent=group.name)
+        projects.trash(child, group.name)
+        projects.trash(group)
+        projects.update_project(root, drive=["canon-1a2b3c-0011"])
         twin = self.root / "copie"
         shutil.copytree(root, twin)
         before = config.PROJECTS_FILE.read_text()
@@ -95,6 +103,9 @@ class Projets(Base):
         self.assertRegex(clone.name, "^coffre-[0-9a-f]{6}$")
         self.assertNotEqual(clone.name, asset.name)
         self.assertEqual(card(clone)["description"], "un coffre red")
+        trashed = projects.assets_in(twin, projects.TRASH)
+        self.assertFalse({a.name for a in trashed} & {group.name, child.name})
+        self.assertEqual(({card(a)["group_trashed"] for a in trashed}, projects.read(twin)["drive"]), ({None, trashed[0].name}, []))
         fresh = trellis._key(clone)
         self.assertNotEqual(fresh, key)
         self.assertNotIn(key, load_json(clone / "drive.json")["former"])  # le nettoyage de Drive ne doit pas viser l'original
@@ -110,6 +121,40 @@ class Projets(Base):
         shutil.copytree(root, third)
         self.assertEqual(projects.open_folder(third, "attach"), {"project": forge})
         self.assertEqual(projects.roots()[forge], third)
+
+    def test_deplacement(self):
+        """Copié, comparé, puis ouvert ailleurs. Un échec laisse la source en place, et l'ancien dossier n'est retiré que s'il n'a pas changé."""
+        forge, root = self.project("Forge")
+        asset, gone = self.asset(root), self.asset(root, "Canon")
+        projects.trash(gone)
+        projects.update_project(root, output=str(root / "Modèles"))
+        before = projects.contents(root)
+        for wrong in ("relatif", root / "dedans", self.root, "/proc/nulle/part"):
+            with self.assertRaises(ValueError):
+                projects.destination(root, str(wrong))
+        target = projects.destination(root, str(self.root / "disque" / "Forge"))
+        with patch.object(projects.shutil, "disk_usage", return_value=SimpleNamespace(free=10)), self.assertRaisesRegex(ValueError, "Go"):
+            projects.destination(root, str(target))
+        real = shutil.copytree
+
+        def damaged(source, copy, *args, **options):
+            real(source, copy, *args, **options)
+            (Path(copy) / "projet.json").write_text("abîmé") if (Path(copy) / "projet.json").exists() else None
+        with patch.object(projects.shutil, "copytree", damaged), self.assertRaisesRegex(RuntimeError, "diffère"):
+            projects.relocate(root, target)
+        self.assertEqual((projects.contents(root), projects.roots()[forge], list(target.parent.iterdir())), (before, root, []))
+
+        projects.relocate(root, target)
+        self.assertEqual((projects.roots()[forge], projects.contents(root), projects.find(asset.name).parent.parent), (target, before, target))
+        self.assertEqual((projects.read(target)["output"], projects.assets_in(target, projects.TRASH)[0].name), (str(target / "Modèles"), gone.name))
+        (root / "ajout.txt").write_text("à garder")
+        with self.assertRaisesRegex(ValueError, "a changé"):
+            projects.remove_old(forge)
+        (root / "ajout.txt").unlink()
+        projects.remove_old(forge)
+        self.assertEqual((root.exists(), target.is_dir()), (False, True))
+        with self.assertRaises(ValueError):
+            projects.remove_old(forge)
 
     def test_dossiers_refuses(self):
         forge, root = self.project("Forge")
@@ -278,8 +323,21 @@ class Drive(Base):
         self.a = self.asset(self.project("Forge")[1])
         self.b = self.asset(self.project("Ruines")[1], color="blue")
 
+    offline = ()  # les calculs que Drive refuse de supprimer
+
     def rclone(self, command, input=None, **_):
         verb, *paths = command[1:]
+        folder = self.drive / paths[-1].removeprefix(trellis.DRIVE + "/")
+        if verb == "lsjson":
+            if not folder.is_dir():
+                return SimpleNamespace(returncode=3, stdout="", stderr="directory not found")
+            files = [{"Path": str(path.relative_to(folder)), "Size": path.stat().st_size} for path in folder.rglob("*") if path.is_file()]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(files))
+        if verb == "purge":
+            if folder.name in self.offline:
+                return SimpleNamespace(returncode=1)
+            shutil.rmtree(folder)
+            return SimpleNamespace(returncode=0)
         paths = [self.drive / path.removeprefix(trellis.DRIVE + "/") if path.startswith(trellis.DRIVE) else Path(path) for path in paths]
         paths[-1].parent.mkdir(parents=True, exist_ok=True)
         if verb == "rcat":
@@ -335,6 +393,45 @@ class Drive(Base):
         self.assertNotEqual(first, second)
         self.assertNotEqual(self.raw(self.a), b"complet")
 
+    def test_nettoyage(self):
+        """Seuls les calculs reconnus, finis et à ce projet seul sont supprimés, et seulement ceux demandés."""
+        [forge, ruins] = projects.roots()
+        kept = lambda project=forge, busy=set(): {one["key"]: one["kept"] for one in storage.remote(project, busy)["items"]}
+        self.assertEqual(storage.remote(forge, set()), {"items": [], "others": 0})
+        self.give("coffre", b"ancien", "ok")  # un homonyme d'avant les clés
+        trellis.run([self.a, self.b])
+        first = load_json(self.a / "drive.json")["key"]
+        self.assertEqual((kept(), storage.remote(forge, set())["others"]), ({first: None}, 2))
+        self.assertEqual(kept(busy={self.a.name}), {first: "calcul en cours ou en file"})
+
+        pipeline.reset(self.a, 1)
+        with patch.object(colab, "run_notebook", side_effect=RuntimeError("coupé")), self.assertRaises(RuntimeError):
+            trellis.run([self.a])
+        second = load_json(self.a / "drive.json")["key"]
+        self.give(second, b"tardif", "ok")  # le calcul annulé a fini quand même
+        self.assertEqual(kept(), {first: None, second: "résultat pas encore récupéré"})
+        twin = projects.roots()[ruins] / "objets" / self.a.name
+        shutil.copytree(self.a, twin)
+        self.assertEqual(set(kept().values()), {"partagé avec un autre projet"})
+        shutil.rmtree(twin)
+
+        # Supprimé de ce disque, l'objet laisse de quoi retrouver ses calculs. Une panne dit ce qui reste.
+        storage.purge_archives(self.a)
+        self.assertEqual(kept(), {first: None, second: "résultat pas encore récupéré"})
+        projects.trash(self.a)
+        storage.empty_trash(projects.roots()[forge])
+        self.assertEqual(kept(), {first: None, second: None})
+        self.offline = (second,)
+        others = load_json(self.b / "drive.json")["key"]
+        with self.assertRaisesRegex(RuntimeError, "réessaie"):
+            storage.clean_drive(forge, [first, second, others, "coffre"], set())
+        self.assertEqual(kept(), {second: None})
+        self.offline = ()
+        storage.clean_drive(forge, [second], set())
+        self.assertEqual({path.name for path in (self.drive / "outbox").iterdir()}, {"coffre", others})
+        with patch.object(trellis.subprocess, "run", return_value=SimpleNamespace(returncode=1, stderr="pas de réseau")), self.assertRaisesRegex(RuntimeError, "pas de réseau"):
+            storage.remote(forge, set())
+
     def test_changement_avant_le_calcul(self):
         first = trellis._key(self.a)
         settings.write(self.a, {"faces": 5000})
@@ -363,6 +460,87 @@ class Drive(Base):
         self.assertTrue(trellis.done(self.a))
 
 
+# Un faux trellis.cpp : une grille plate de 101 points de côté, en deux couches presque confondues, comme une paroi mince.
+FAKE_TRELLIS = """#!{python}
+import sys
+from pathlib import Path
+sys.path.insert(0, {code!r})
+import numpy as np
+from services import trellis_local
+image, out = map(Path, sys.argv[1:3])
+Path(__file__).with_name("demande").write_text(" ".join(sys.argv[3:]))
+if (image.parent / "carte_pleine").exists():
+    sys.exit("ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate CUDA0 buffer")
+if (image.parent / "panne").exists():
+    sys.exit("autre chose")
+x, y = np.meshgrid(np.linspace(0, 1, 101), np.linspace(0, 1, 101))
+layer = np.stack([x.ravel(), y.ravel(), 0 * x.ravel()], 1)
+corner = (np.arange(100)[:, None] * 101 + np.arange(100)).ravel()
+faces = np.concatenate([np.stack([corner, corner + 1, corner + 101], 1), np.stack([corner + 1, corner + 102, corner + 101], 1)])
+trellis_local._write(out, np.concatenate([layer, layer + [0, 0, 0.0001]]), np.concatenate([faces, faces + len(layer)]))
+"""
+
+
+class BrutLocal(Base):
+    """Le brut calculé sur cette machine, avec un faux programme."""
+
+    def setUp(self):
+        super().setUp()
+        config.TRELLIS_CLI, config.TRELLIS_WEIGHTS = self.root / "trellis" / "v" / "trellis-cli", self.root / "trellis" / "poids"
+        config.TRELLIS_WEIGHTS.mkdir(parents=True)
+        config.TRELLIS_CLI.parent.mkdir()
+        config.TRELLIS_CLI.write_text(FAKE_TRELLIS.format(python=sys.executable, code=str(config.CODE)))
+        config.TRELLIS_CLI.chmod(0o755)
+        config.TRELLIS_GRID = 20
+        refused = patch.object(colab, "run_notebook", side_effect=AssertionError("Colab"))
+        refused.start()
+        self.addCleanup(refused.stop)
+        self.a = self.asset(self.project("Forge")[1])
+        settings.write(self.a, {"where": "local", "quality": "512"})
+
+    def test_calcul(self):
+        self.assertEqual(self.seen(slug=self.a.name)["asset"]["steps"][1]["tasks"], ["TRELLIS.2", "Allègement"])
+        trellis.run([self.a])
+        raw = trellis.raw_glb(self.a)
+        trellis.check_import(raw.read_bytes())
+        points, faces = trellis_local._read(raw)
+        self.assertEqual((len(points), len(faces)), (21 * 21, 2 * 20 * 20))  # les deux couches n'en font plus qu'une
+        self.assertEqual([round(float(size), 1) for size in points.max(0) - points.min(0)], [1, 1, 0])
+        self.assertEqual({path.name for path in raw.parent.iterdir()}, {"raw.glb", "result.json"})
+        self.assertFalse((self.a / "trellis.tmp").exists() or (self.a / "drive.json").exists())
+        self.assertIn("--res 512 ", config.TRELLIS_CLI.with_name("demande").read_text())
+        settings.write(self.a, {"where": "colab"})  # pour la prochaine fois : ce brut-ci vient toujours d'ici
+        step = self.seen(slug=self.a.name)["asset"]["steps"][1]
+        self.assertEqual((step["status"], step["tasks"], step["summary"]), ("done", ["TRELLIS.2", "Allègement"], "TRELLIS.2 · 800 faces"))
+
+    def test_echecs(self):
+        """L'objet reste à reprendre, sans rien laisser de lourd, et le message dit quoi faire."""
+        for file, message in (("carte_pleine", "pas assez de mémoire"), ("panne", "a échoué")):
+            (self.a / file).touch()
+            with self.assertRaisesRegex(RuntimeError, message):
+                trellis.run([self.a])
+            (self.a / file).unlink()
+            self.assertFalse(trellis.done(self.a) or (self.a / "trellis.tmp").exists())
+        self.assertEqual(live(self.a, self.queue), (1, "ready"))  # jamais mis en file
+        projects.update(self.a, run=1)
+        self.assertEqual(live(self.a, self.queue), (1, "stopped"))
+        config.TRELLIS_CLI.unlink()
+        with self.assertRaisesRegex(RuntimeError, "pas installé"):
+            trellis.run([self.a])
+
+    def test_outil(self):
+        """La carte de cette machine est aussi celle du détourage ; Colab n'est demandé que par ceux qui l'ont choisi."""
+        self.assertEqual(pipeline.tool(self.a), "GPU local")
+        settings.write(self.a, {"where": "colab"})
+        self.assertEqual(pipeline.tool(self.a), "Colab")
+        with self.assertRaises(ValueError):
+            settings.write(self.a, {"where": "ailleurs"})
+        settings.started(self.a, "trellis")
+        self.assertEqual(settings.used(self.a)["where"], "colab")
+        projects.update(self.a, used={"TRELLIS": config.TRELLIS})  # un brut d'avant ce réglage
+        self.assertEqual(settings.used(self.a)["where"], "colab")
+
+
 class Migration(Base):
     def setUp(self):
         super().setUp()
@@ -382,10 +560,10 @@ class Migration(Base):
         self.target = self.root / "Projets 3D" / "Mes objets d'été"
 
     def test_migration(self):
-        before = {path: (path.lstat().st_mtime_ns, migrate._print(path)) for path in self.old.rglob("*")}
+        before = {path: (path.lstat().st_mtime_ns, projects._print(path)) for path in self.old.rglob("*")}
         self.assertEqual({p.name for p in migrate.inventory(self.old)[1]}, {"vide", "seul.txt"})
         root = migrate.migrate(self.old, self.target)
-        self.assertEqual({path: (path.lstat().st_mtime_ns, migrate._print(path)) for path in self.old.rglob("*")}, before)
+        self.assertEqual({path: (path.lstat().st_mtime_ns, projects._print(path)) for path in self.old.rglob("*")}, before)
         self.assertEqual([p.name for p in root.parent.iterdir()], [root.name])
 
         robot, hand = sorted(projects.assets_in(root), key=lambda a: card(a)["title"], reverse=True)
@@ -419,7 +597,3 @@ class Migration(Base):
         for wrong in (self.old, self.old / "dedans", self.root):
             with self.assertRaises(ValueError):
                 migrate.migrate(self.old, wrong)
-
-
-if __name__ == "__main__":
-    unittest.main()

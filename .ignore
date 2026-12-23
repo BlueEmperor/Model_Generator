@@ -1,0 +1,7 @@
+# Lu par les outils de recherche (ripgrep), pas par git : gros fichiers que personne ne cherche.
+interface/media/
+interface/vendor/
+notes/Astra/
+notes/Claude/
+notes/Gemini/
+uv.lock

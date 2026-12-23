@@ -1,9 +1,7 @@
 'use strict'
 // La vraie pipeline, derrière server.py. demo.html charge data.js et demo.js à la place de ce fichier.
 const DEMO = false
-const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, limits: {} }
-// Ce que le serveur ne sait pas encore faire : ces boutons sont cachés. À retirer d'ici, lot par lot.
-const LATER = new Set(['sideCopy', 'trash', 'discard'])
+const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, held: null, limits: {} }
 
 let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
   loaded = false,
@@ -94,6 +92,7 @@ async function watch() {
 
 // Ce qui s'affiche sans attendre la réponse, et attend le retour du serveur au lieu de se perdre.
 const SAVED = { edit: (a) => a, settings: (a) => a.settings, machine: () => data.machine }
+const SLOW = new Set(['stop', 'relocate', 'removeOld', 'cleanDrive']) // rendre un GPU, copier un projet ou joindre Drive est long : la suite n'attend pas
 let last = Promise.resolve()
 
 /** Transmet un ordre, après ceux d'avant. Rend la raison d'un refus, une fois la page à jour. */
@@ -110,12 +109,13 @@ function send(name, content = {}) {
     if (name === 'select' && !answer.error) shown = { project: content.project, asset: content.asset ?? '' }
     if (answer.project || answer.asset) shown = { project: answer.project ?? '', asset: answer.asset ?? '' }
     if (answer.copy) copyForm(content.path, answer.copy)
+    if (answer.old) movedForm(answer.old)
     if (answer.error) redraw = true
-    await refresh(name === 'select' || !!(answer.project || answer.asset))
+    if (!(name in SAVED && unsaved)) await refresh(name === 'select' || !!(answer.project || answer.asset)) // une saisie suit : cette lecture serait jetée, et la retarderait
     if (answer.error) notify(answer.error)
     return answer.error
   })
-  if (name !== 'stop') last = result.catch(() => {}) // rendre un GPU est long : la suite n'attend pas
+  if (!SLOW.has(name)) last = result.catch(() => {})
   return result
 }
 async function post(name, content) {
@@ -167,6 +167,12 @@ async function loadLimits() {
   // Seulement ce bloc : tout redessiner fermerait une liste ouverte dans la fenêtre.
   const block = (revision ? dialog : app).querySelector('.quotas')
   if (block) block.outerHTML = quotas()
+}
+/** Lit ce que le serveur n'envoie qu'à la demande : history, storage, drive, ou data pour un autre objet. */
+async function ask(name, params) {
+  const response = await fetch(name + '?' + new URLSearchParams(params))
+  if (!response.ok) throw new Error(name + ' : ' + response.status)
+  return response.json()
 }
 /** `which` : un numéro de passe ou 'raw' ; vide, le modèle livré. */
 async function modelBytes(asset = data.asset, which = '') {

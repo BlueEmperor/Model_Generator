@@ -48,6 +48,7 @@ const data = {
   asset: null, // objet sélectionné, ou null si le projet est vide
   queue: [], // slugs des objets en file, par ordre de priorité, sans ceux qui calculent
   paused: false, // vrai si la file attend « Reprendre la file » : après un redémarrage, ou pour Colab seul si un GPU est peut-être resté loué
+  held: null, // le message à montrer tant qu’un GPU est peut-être resté loué : « Reprendre la file » dit que c’est vérifié
   limits: {}, // par fournisseur, windows = [{ name, used (%), reset (secondes Unix) }] ou null
 }
 
@@ -59,7 +60,7 @@ const EXAMPLE = {
   folder: '', // nom du dossier facultatif
   parent: null, // slug du groupe de variantes, ou null
   group: false, // parent de galerie : seulement l’étape 01, avec ses deux premières tâches
-  trashed: false, // masqué de la bibliothèque
+  trashed: false, // dans la corbeille du projet : masqué partout ailleurs
   thumb: 'p2', // clé de miniature locale, null si absente
   missing: [], // clés des images indisponibles pour cet objet
   media: {}, // adresse des images importées, par clé ; les autres sont dans media/
@@ -81,10 +82,12 @@ const EXAMPLE = {
     raw: null, // { name, url } du GLB importé, null si le brut vient de TRELLIS
     hero: 2, // null tant qu'il n'est pas choisi
     extra: false, // vrai pendant qu’une série demandée en plus se dessine : le héros et la suite ne changent pas
+    reference: null, // empreinte du héros : la même pour deux objets faits d’après la même image
     imageModel: 'Nano Banana 3', // demandé pour la série du héros ; null s’il est importé
     agent: 'ChatGPT',
     pass: 7, // 0 avant la première ; ici la passe livrée ; la 008 n'est que le contrôle final
     model: true, // rebuild/model.glb existe
+    exported: null, // faux si sa copie manque dans le dossier de sortie du projet, null s’il n’y a rien à copier
     gpu: 'L4',
     started: Date.now() / 1000 - 2211, // en secondes ; null si l'objet n'est pas du dernier lancement
     ended: null,
@@ -184,6 +187,7 @@ const EXAMPLE = {
     model: 'Nano Banana 3',
     count: 8,
     cut: 'birefnet-general-lite',
+    where: 'colab', // ou local : cette machine, sans gpu, texture ni faces
     gpu: 'L4 → A100',
     texture: '4096',
     faces: 1000000,

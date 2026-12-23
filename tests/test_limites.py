@@ -1,4 +1,4 @@
-"""Les limites d'abonnement, d'après de vraies réponses des CLI : uv run python -m unittest tests.test_limites"""
+"""Les limites d'abonnement, d'après de vraies réponses des CLI : uv run tests/lancer.py limites"""
 
 import unittest
 from datetime import datetime

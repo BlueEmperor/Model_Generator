@@ -1,5 +1,5 @@
 [project]
-name = "model-generator-v2"
+name = "model-generator"
 version = "0.1.0"
 description = "D'une idée en mots à un modèle 3D propre."
 requires-python = ">=3.14"

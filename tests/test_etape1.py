@@ -1,4 +1,4 @@
-"""Étape 1 sans réseau : uv run python -m unittest discover tests"""
+"""Étape 1 sans réseau : uv run tests/lancer.py etape1"""
 
 import base64
 import io
@@ -11,6 +11,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import rembg
+from onnxruntime.capi.onnxruntime_pybind11_state import Fail
 from PIL import Image
 
 import config
@@ -178,9 +180,9 @@ class Etape1(unittest.TestCase):
         def remove(hero, session, only_mask):
             used.append(session[0])
             if session[0].startswith("CUDA"):
-                raise cutout.Fail("Failed to allocate memory")
+                raise Fail("Failed to allocate memory")
             return Image.new("L", hero.size, 255)
-        with patch.object(cutout, "new_session", lambda model, providers: providers), patch.object(cutout, "remove", remove):
+        with patch.object(rembg, "new_session", lambda model, providers: providers), patch.object(rembg, "remove", remove):
             cutout.run([asset])
         self.assertEqual(used, ["CUDAExecutionProvider", "CPUExecutionProvider"])
         self.assertTrue(cutout.done(asset))
@@ -198,13 +200,13 @@ class Etape1(unittest.TestCase):
             pipeline.reset(asset, 0)
         (asset / "objet.json").write_text(json.dumps({"description": "un coffre", "used": {"AGENT": "claude"}}))
         pipeline.reset(asset, 2)
-        self.assertEqual({p.name for p in (asset / "archives" / "reprise_01").iterdir()}, {"views", "rebuild.tmp", "rebuild", "reglages.json"})
+        self.assertEqual({p.name for p in (asset / "archives" / "reprise_01").iterdir()}, {"views", "rebuild.tmp", "rebuild", "reglages.json", "origine.json"})
         self.assertTrue((asset / "trellis").exists() and (asset / "drive.json").exists())
         fill()
         (asset / "request.json").rmdir()
         (asset / "request.json").write_text("{}")
         pipeline.reset(asset, 0)
-        self.assertEqual({p.name for p in (asset / "archives" / "reprise_02").iterdir()}, {*everything, "reglages.json"})  # la demande aussi : la suivante part de la fiche
+        self.assertEqual({p.name for p in (asset / "archives" / "reprise_02").iterdir()}, {*everything, "reglages.json", "origine.json"})  # la demande aussi : la suivante part de la fiche
         self.assertEqual(json.loads((asset / "archives/reprise_02/reglages.json").read_text()), {"AGENT": "claude"})
         self.assertEqual({p.name for p in asset.iterdir()}, {"archives", "objet.json"})
 
@@ -217,16 +219,12 @@ class Etape1(unittest.TestCase):
             most.append(len(opening))
             time.sleep(0.1)
             opening.pop()
-            return MagicMock()
+            return MagicMock(), "onglet"
 
-        with patch.object(flow, "sync_playwright"), patch.object(flow, "_start_chrome"), patch.object(flow, "_new_tab", new_tab):
+        with patch.object(flow, "signal"), patch.object(flow, "sync_playwright"), patch.object(flow, "_start_chrome"), patch.object(flow, "_new_tab", new_tab):
             threads = [threading.Thread(target=REAL_OPEN_PAGE().__enter__) for _ in range(3)]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
         self.assertEqual(most, [1, 1, 1])
-
-
-if __name__ == "__main__":
-    unittest.main()

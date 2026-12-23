@@ -1,10 +1,18 @@
-"""Le retour des images de Flow, sur une fausse page dans un vrai Chrome : uv run python -m unittest tests.test_flow"""
+"""Le retour des images de Flow, sur une fausse page dans un vrai Chrome : uv run tests/lancer.py flow"""
 
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
+import config
 from services import flow
 
 # Ce que `_collect` lit de Flow. Une session de `asking` n'a plus de quota : elle attend le choix d'un autre modèle.
@@ -53,7 +61,58 @@ function begin(all) {
 </script>"""
 
 
+# Un objet arrêté pendant que Flow dessine.
+STOPPED = """
+import signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.path.insert(0, {root!r})
+from services import flow
+flow.CDP, flow.URL = "http://127.0.0.1:{port}", "data:text/html,flow"
+with flow.open_page() as page:
+    print("ouvert", flush=True)
+    {then}
+"""
+WAITING = "page.wait_for_timeout(60_000)"
+# L'arrêt tombe pendant que Playwright lit une réponse de Chrome, ce qui casse sa connexion si une exception en sort.
+READING = """
+    import asyncio, os, signal
+    real = asyncio.StreamReader._wait_for_data
+    async def cut(*_):
+        asyncio.StreamReader._wait_for_data = real
+        os.kill(os.getpid(), signal.SIGINT)
+    asyncio.StreamReader._wait_for_data = cut
+    for _ in range(100): page.evaluate("1")
+"""
+
+
 class Flow(unittest.TestCase):
+    def test_arret(self):
+        """Arrêter ferme l'onglet de cet objet, vite, et laisse Chrome ouvert pour les autres."""
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="chrome", args=[f"--remote-debugging-port={port}"])
+            browser.new_page()
+
+            def tabs():
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list") as answer:
+                    return answer.read().decode().count("data:text/html,flow")
+            for then in (WAITING, READING):
+                with self.subTest(then):
+                    process = subprocess.Popen([sys.executable, "-c", STOPPED.format(root=str(config.CODE), port=port, then=then)], stdout=subprocess.PIPE, start_new_session=True, text=True)
+                    self.addCleanup(process.stdout.close)
+                    self.assertEqual(process.stdout.readline(), "ouvert\n")
+                    if then == WAITING:
+                        self.assertGreater(tabs(), 0)
+                        os.killpg(process.pid, signal.SIGINT)
+                    self.assertNotEqual(process.wait(10), 0)
+                    deadline = time.monotonic() + 5
+                    while tabs() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertEqual(tabs(), 0)
+            browser.close()
+
     def collect(self, prompts, asking):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome")
@@ -78,7 +137,3 @@ class Flow(unittest.TestCase):
         """Chaque image rejoint son texte, même mêlé à des textes identiques."""
         images = self.collect(["un canon", "un coffre", "un coffre"], asking={0})
         self.assertEqual({n: model for n, _, model in images}, {0: "Nano Banana 2.1", 1: "Nano Banana 3", 2: "Nano Banana 3"})
-
-
-if __name__ == "__main__":
-    unittest.main()

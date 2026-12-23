@@ -24,9 +24,9 @@ function imported(i,a=data.asset){
  if(!i)return a.series.find(s=>s.id===a.heroes.find(h=>h.number===a.run.hero)?.series)?.file
 }
 function summary(i,settings=data.asset.settings){
- const {mode,model,count,gpu,quality,texture,clay,iou,agent,agentModel,effort}=settings
+ const {mode,model,count,where,gpu,quality,texture,clay,iou,agent,agentModel,effort}=settings
  return [mode==='direct'?`Prompt direct · ${count} × ${model}`:`Gemini · ${count} × ${model}`,
- `${gpu} · ${quality.split('_')[0]} · Texture ${+texture/1024}K`,
+ where==='local'?`Cette machine · ${quality.split('_')[0]}`:`${gpu} · ${quality.split('_')[0]} · Texture ${+texture/1024}K`,
  `Argile ${+clay/1024}K · Seuil ${ratio(iou)}`,
  `${agent} · ${modelName(agentModel)} · ${effort}`][i]
 }
@@ -69,10 +69,11 @@ function info(i){
   return btn('prerequisite-'+need,'ArrowLeft','Termine d’abord '+safe(a.steps[need].name),'prerequisite')
  }
  case 'error':return `<div class="notice" role="alert"><p>${safe(s.message)}</p>${btn('errorLog-'+a.slug,'Terminal','Voir la console')}</div>`
- case 'stopping':return `<p>${i===1?'Libération du GPU Colab…':'Fermeture de la session…'} Tu pourras reprendre après le nettoyage.</p>`
- case 'stopped':return `<p>${['Les images reçues sont conservées.','Le héros détouré est prêt. Le calcul du brut reprendra sur Colab.','Les rendus déjà disponibles sont conservés.','Les passes enregistrées seront réutilisées.'][i]}</p>`
+ case 'stopping':return `<p>${i===1&&a.settings.where==='colab'?'Libération du GPU Colab…':'Fermeture de la session…'} Tu pourras reprendre après le nettoyage.</p>`
+ case 'stopped':return `<p>${['Les images reçues sont conservées.','Le héros détouré est prêt. Le calcul du brut reprendra '+(a.settings.where==='colab'?'sur Colab.':'du début, sur cette machine.'),'Les rendus déjà disponibles sont conservés.','Les passes enregistrées seront réutilisées.'][i]}</p>`
  case 'queued':return `<p>Priorité ${data.queue.indexOf(a.slug)+1} · ${safe(s.reason)}. Tu peux encore modifier les réglages.</p>${data.paused?btn('continue','Play','Reprendre la file','prerequisite'):''}`
- case 'done':return i===1&&!a.run.hero?'<p class="notice">Il manque un héros. Ajoute-le à l’étape 01 pour peindre les vues.</p>':''
+ case 'done':if(i===3&&a.run.exported===false)return `<div class="notice"><p>Le GLB livré n’est pas dans ${safe(project(a.project).output)}.</p>${btn('export','FolderOutput','Le copier')}</div>`
+  return i===1&&!a.run.hero?'<p class="notice">Il manque un héros. Ajoute-le à l’étape 01 pour peindre les vues.</p>':''
  default:{
   const next=a.steps.findIndex((step,j)=>j>i&&step.status!=='done')
   return next>0?`<p>${safe(a.steps[next].name)} ${a.auto[next]?'démarrera automatiquement':'attendra ton accord'} après cette étape.</p>`:''
@@ -121,7 +122,7 @@ function pipeline(){
  else {
   const count=a.steps.filter(s=>s.status==='done').length
   const path=[project().name,a.folder,findAsset(a.parent)?.name].filter(Boolean).map(safe).join(' &nbsp;/&nbsp; ')
-  main=`<main><div class="track"><div class="crumb">${ic('FolderOpen',15)}<span class="ellipsis">${path}</span></div>
+  main=`<main><div class="track">${gpuNotice()}<div class="crumb">${ic('FolderOpen',15)}<span class="ellipsis">${path}</span></div>
   <div class="row heading"><h1 class="grow" title="${safe(a.name)}">${safe(displayName(a))}</h1>
    <div class="progress"><div class="bars">${a.steps.map(s=>`<i class="${safe(s.status)}"></i>`).join('')}</div><small>${count} / 4</small></div>
   ${btn('manage-'+a.slug,'More','','border','Actions de l’objet')}</div>
@@ -147,10 +148,11 @@ const pipelineActions={
  start(i){command('start',{step:+i})},
  dequeue(){command('dequeue')},
  abandon(){command('abandon')},
+ async export(){if(!await command('export'))notify('GLB copié.')},
  stop(){
   const a=data.asset,s=a.steps[liveStep()]
   if(!s)return // il vient de finir
-  confirmation(`Arrêter ${safe(displayName(a))} ?`,`<b>${safe(s.name)} · ${safe(operation(a))}</b><br>${liveStep()===1?'Le GPU Colab sera libéré. ':liveStep()<3?'Une demande déjà envoyée à Flow peut finir à distance. ':''}Les résultats complets seront conservés. Les autres objets continuent.`,'halt','Arrêter')
+  confirmation(`Arrêter ${safe(displayName(a))} ?`,`<b>${safe(s.name)} · ${safe(operation(a))}</b><br>${liveStep()===1?a.settings.where==='colab'?'Le GPU Colab sera libéré. ':'Le brut sera à recalculer du début. ':liveStep()<3?'Une demande déjà envoyée à Flow peut finir à distance. ':''}Les résultats complets seront conservés. Les autres objets continuent.`,'halt','Arrêter')
  },
  halt(){dialog.close();send('stop',dialog.scope)}, // sans attendre la fin de l’arrêt
  resume(){if(dialog.open)confirmAction('resume');else command('resume')},

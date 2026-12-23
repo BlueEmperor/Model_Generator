@@ -1394,6 +1394,11 @@ summary:hover{color:var(--text)}
 .revision .settingsGrid{margin-top:14px}
 .affected{background:var(--soft);padding:14px;border-radius:10px;margin-top:16px}
 .revision .limits{margin-top:12px}
+.affected+p{margin-top:12px}
+.past{align-items:start;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.past img{width:76px;height:76px;object-fit:contain;background:var(--soft);border-radius:8px}
+.past small{display:block;color:var(--muted)}
+.past button{flex-shrink:0}
 /* Suivi */
 main.suivi{background-image:radial-gradient(#93beb926 1px, transparent 1.1px);background-size:21px 21px}
 .suivi .track{max-width:1060px}

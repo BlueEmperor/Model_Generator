@@ -1,4 +1,4 @@
-"""Étape 3 sans Blender ni réseau : uv run python -m unittest discover tests"""
+"""Étape 3 sans Blender ni réseau : uv run tests/lancer.py etape3"""
 
 import json
 import tempfile
@@ -165,7 +165,3 @@ class Etape3(unittest.TestCase):
         self.assertLessEqual(len(blue), 3)
         blue = [y for y in range(image.height) if image.getpixel((grid.MARGIN + 5, y))[2] > image.getpixel((grid.MARGIN + 5, y))[0] + 50]
         self.assertIn(grid.MARGIN + 150, blue)  # z = 0 au centre, pixel 200 de l'image
-
-
-if __name__ == "__main__":
-    unittest.main()

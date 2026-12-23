@@ -1,4 +1,4 @@
-"""L'interface de démonstration dans un vrai Chrome : uv run python -m unittest tests.test_interface"""
+"""L'interface de démonstration dans un vrai Chrome : uv run tests/lancer.py interface"""
 
 import base64
 import json
@@ -52,7 +52,7 @@ class Interface(unittest.TestCase):
         ]"""
         windows = [
             "new", "files", "history", "critique", "gallery", "series", "faces", "stop", "restart", "viewer", "viewer-raw", "viewer-1", "report", "compare", "projects", "newProject", "openFolder",
-            "paths", "rename", "duplicate", "trash", "discard", "services", "importHero", "importRaw", "image-r1", *(f"{name}-{i}" for name in ("stepMenu", "rerun") for i in range(4)),
+            "paths", "relocate", "storage", "drive", "rename", "duplicate", "trash", "discard", "services", "importHero", "importRaw", "image-r1", *(f"{name}-{i}" for name in ("stepMenu", "rerun") for i in range(4)),
         ]
         self.open("multi")
         for moment in self.page.evaluate("Object.keys(MOMENTS)"):
@@ -181,6 +181,24 @@ class Interface(unittest.TestCase):
         self.assertIn("1000000", page.inner_text("#step1 .settingsGrid"))
         self.assertEqual(self.errors, [])
 
+    def test_brut_local_ou_colab(self):
+        """L'interrupteur change le lieu du calcul, les réglages utiles, et la question Drive disparaît."""
+        page = self.page
+        self.open("ready")
+        page.evaluate("stage(data.asset, 0, 'done'); stage(data.asset, 1, 'ready'); panels().opened.add(1); render()")
+        page.click("[data-a=settings-1]")
+        fields = lambda: page.evaluate("[...document.querySelectorAll('#step1 .setting')].map(e => e.classList[1])")
+        self.assertEqual(fields(), ["whereField", "gpuField", "qualityField", "textureField", "facesField"])
+        page.click("[data-a=choose-where-0]")
+        self.assertEqual(fields(), ["whereField", "qualityField"])
+        self.assertEqual(page.evaluate("[summary(1), tool(data.asset)]"), ["Cette machine · 1024", "GPU local"])
+        page.click("[data-a=start-1]")
+        self.assertEqual(self.state(), ["running", 1])
+        self.assertIn("Allègement", page.inner_text("#step1 .tasklist"))
+        page.click("#step1 [data-a=stop]")
+        self.assertNotIn("Colab", page.inner_text("dialog"))
+        self.assertEqual(self.errors, [])
+
     def test_recommencer(self):
         """Annuler laisse tout intact ; confirmer archive l'étape et sa suite, avec les nouveaux réglages."""
         page = self.page
@@ -226,55 +244,8 @@ class Interface(unittest.TestCase):
         self.assertEqual(page.evaluate("data.assets.map(a => runStatus(a))"), ["draft"] * 3)  # rien n'est lancé
         self.assertEqual(self.errors, [])
 
-    def test_copie(self):
-        """Ouvrir la copie d'un projet toujours en place : la page demande s'il devient un projet à part ou remplace l'autre."""
-        page = self.page
-        for choice, count in (("clone", 3), ("attach", 2)):
-            self.open("multi")
-            page.click("[data-a=projects]")
-            page.click("dialog [data-a=openFolder]")
-            page.fill("dialog [name=path]", "~/Copie/Forge")
-            page.click("dialog .primary")
-            self.assertIn("~/Projets/Forge", page.inner_text("dialog"))
-            page.check(f"dialog [value={choice}]")
-            page.click("dialog .primary")
-            self.assertFalse(page.evaluate("dialog.open"))
-            self.assertEqual(page.evaluate("[data.projects.length, project().path]"), [count, "~/Copie/Forge"])
-        self.assertEqual(self.errors, [])
-
-    def test_questions(self):
-        """De la connexion à Flow au modèle livré : la page montre chaque attente et transmet chaque réponse."""
-        page = self.page
-        page.clock.install()
-        self.open("login")
-        page.evaluate("window.sent = []; const real = send; send = (name, content) => { if (name !== 'ui') sent.push([name, content]); real(name, content) }; null")
-
-        def answer(*clicks):
-            self.assertIn("À toi", page.title())
-            self.answer(*clicks)
-            name, content = page.evaluate("sent.at(-1)")
-            self.assertEqual((content.pop("asset"), content.pop("project")), (page.evaluate("data.asset.slug"), "forge"))  # toujours une cible
-            content.pop("run")
-            return [name, content]
-
-        self.assertEqual(answer("reply-login"), ["login", {}])
-        self.assertEqual(answer("pick-3", "keep"), ["hero", {"number": 3}])
-        page.clock.run_for(1500)  # le détourage
-        self.assertEqual(answer("reply-drive"), ["drive", {}])
-        self.assertEqual(page.title(), "Model Generator")
-        page.clock.run_for(3500)  # le brut
-        self.assertEqual(answer("face-left", "front"), ["front", {"view": "left"}])
-        page.clock.run_for(3500)  # la peinture
-        kept = dict.fromkeys(("front", "back", "left", "right", "top", "bottom"), 0)
-        self.assertEqual(answer("redo-top", "redo-left", "redo-left", "views"), ["views", {"keep": kept, "redo": ["top"]}])
-        self.assertEqual(answer("views"), ["views", {"keep": kept | {"top": 1}, "redo": []}])
-        self.assertEqual(self.state(), ["running", 3])
-        page.clock.run_for(5500)
-        self.assertEqual(self.state(), ["done", -1])
-        self.assertEqual(self.errors, [])
-
     def test_vues(self):
-        """Le seuil accepte l'égalité ; une vue faible, sans score ou absente est montrée en premier, jamais repeinte d'office."""
+        """Une vue faible, sans score ou absente est montrée en premier, jamais repeinte d'office."""
         page = self.page
         self.open("exceptions")
         self.answer()
@@ -286,106 +257,6 @@ class Interface(unittest.TestCase):
         self.assertIn("Repeindre 1 vue", page.inner_text("dialog .dfoot"))
         page.click("dialog [data-a=views]")
         self.assertEqual(page.evaluate("data.asset.views.map(v => v.attempts.length)"), [1] * 6)
-
-        page.clock.install()
-        for threshold, expected in ((0.971, ["running", 3]), (0.98, ["waiting", 2])):  # la plus faible est à 0,971
-            self.open("front")
-            page.evaluate("iou => Object.assign(data.asset.settings, { autoViews: true, iou })", threshold)
-            self.answer("front")
-            page.clock.run_for(3500)
-            self.assertEqual(self.state(), expected)
-        self.assertEqual(self.errors, [])
-
-    def test_auto(self):
-        """Auto coupé arrête la suite avant Colab ; le réactiver ne lance rien."""
-        page = self.page
-        page.clock.install()
-        self.open("hero")
-        page.click("[data-a=auto-1]")
-        self.answer("pick-1", "keep")
-        page.clock.run_for(1500)
-        self.assertEqual(self.state(), ["ready", 1])
-        page.click("[data-a=auto-1]")
-        page.clock.run_for(5000)
-        self.assertEqual(self.state(), ["ready", 1])
-        page.click("[data-a=start-1]")
-        self.assertEqual(self.state(), ["waiting", 1])
-        self.assertEqual(self.errors, [])
-
-    def test_variantes(self):
-        """Trois héros cochés font trois objets indépendants ; le parent n'est plus qu'une galerie."""
-        page = self.page
-        self.open("hero")
-        self.answer("pick-1", "pick-3", "pick-4", "keep")
-        page.locator("dialog [name=title]").first.fill("Tour <b>dorée</b>")
-        page.click("dialog .primary")
-        self.assertEqual(page.evaluate("[data.assets[0].group, data.assets[0].steps.length, runStatus(data.assets[0])]"), [True, 1, "done"])
-        self.assertEqual(page.evaluate("data.assets.slice(1).map(a => [a.run.hero, runStatus(a), liveStep(a)])"), [[1, "ready", 0], [3, "ready", 0], [4, "ready", 0]])
-        self.assertIn("Tour <b>dorée</b>", page.inner_text(".library"))
-        page.evaluate("command('settings', { changes: { count: 1 } }, data.assets[1]); command('trash', { trashed: true }, data.assets[2])")
-        self.assertEqual(page.evaluate("[data.assets[3].settings.count, library().length]"), [8, 3])
-
-        # Un objet qui a déjà un héros : une variante de plus, ou un remplacement confirmé.
-        page.clock.install()
-        self.open("done")
-        page.click("[data-a=gallery] >> nth=0")
-        page.click("dialog [data-a=pick-5]")
-        page.click("dialog [data-a=replaceAsk]")
-        self.assertIn("Reconstruction", page.inner_text(".affected"))
-        page.click("dialog [data-a=gallery]")
-        page.click("dialog [data-a=keep]")
-        page.click("dialog .primary")
-        self.assertEqual(page.evaluate("data.assets.map(a => [a.group, a.run.hero, runStatus(a)])"), [[False, 2, "done"], [True, None, "done"], [False, 5, "ready"]])
-
-        # Le groupe dessine une série de plus, sans carte de calcul en dehors de ce moment.
-        self.assertEqual(page.locator("main .stage").count(), 0)
-        page.click("main [data-a=gallery]")
-        page.click("dialog [data-a=series]")
-        page.click("dialog .primary")
-        self.assertEqual(page.locator("main .stage").count(), 1)
-        page.evaluate("location.hash = 'suivi'")
-        self.assertIn("Robot guerrier", page.inner_text(".workGroup.running"))
-        page.clock.run_for(1600)
-        self.assertEqual(page.evaluate("[data.asset.heroes.length, runStatus()]"), [16, "done"])
-        self.assertEqual(self.errors, [])
-
-    def test_series(self):
-        """Une série en plus garde ses propres entrées, et ne change ni le héros ni la suite."""
-        page = self.page
-        page.clock.install()
-        self.open("front")
-        page.click("[data-a=gallery] >> nth=0")
-        page.click("dialog [data-a=series]")
-        page.fill("dialog [name=description]", "Un robot <b>rouge</b>")
-        page.click("dialog [data-a=adjust-count-Minus]")
-        page.click("dialog [data-a=choose-mode-1]")
-        self.assertIn("Texte envoyé à Flow", page.inner_text("dialog form"))
-        page.click("dialog #model")
-        page.click("#options button:has-text('2.1')")
-        self.assertEqual(page.input_value("dialog [name=description]"), "Un robot <b>rouge</b>")
-        page.click("dialog .primary")
-        self.assertEqual(self.state(), ["running", 0])
-        self.assertIn("Ton héros ne change pas", page.inner_text(".live"))
-        page.click(".live [data-a=stop]")
-        page.click("[data-a=halt]")
-        page.clock.run_for(1000)
-        page.click(".live [data-a=resume]")
-        page.clock.run_for(1600)
-        self.assertEqual(self.state(), ["waiting", 2])
-        self.assertEqual(page.evaluate("[data.asset.run.hero, data.asset.run.imageModel, data.asset.description.includes('rouge')]"), [2, "Nano Banana 3", False])
-        self.assertEqual(page.evaluate("data.asset.series.map(s => [s.model, s.count])"), [["Nano Banana 3", 8], ["Nano Banana 2.1", 7]])
-        page.click("[data-a=gallery] >> nth=0")
-        self.assertIn("Série 02 · Prompt direct · 7 propositions", page.inner_text("dialog"))
-        page.click("dialog [data-a=zoomHero-9]")
-        self.assertTrue(page.text_content("dialog .plain").endswith("\n\nUn robot <b>rouge</b>"))
-        page.click("dialog [data-a=gallery]")
-        page.click("dialog [data-a=series]")
-        page.click("dialog .primary")
-        page.click(".live [data-a=stop]")
-        page.click("[data-a=halt]")
-        page.clock.run_for(1000)
-        page.click(".live [data-a=abandon]")
-        self.assertEqual((self.state(), page.evaluate("data.asset.series.length")), (["waiting", 2], 2))
         self.assertEqual(self.errors, [])
 
     def test_dupliquer(self):
@@ -418,60 +289,6 @@ class Interface(unittest.TestCase):
         self.assertEqual(page.locator(".workGroup").count(), 1)
         page.evaluate("location.hash = 'graphe'")  # ancienne adresse
         page.wait_for_function("location.hash === '#suivi'")
-        self.assertEqual(self.errors, [])
-
-    def test_file_en_pause(self):
-        """Après un redémarrage, rien ne part avant « Reprendre la file ». Ensuite, chaque outil sert un objet à la fois."""
-        page = self.page
-        page.clock.install()
-        self.open("paused", "suivi")
-        states = "data.assets.map(a => runStatus(a))"
-        page.clock.run_for(5000)
-        self.assertEqual(page.evaluate(states), ["waiting", "queued", "queued", "error"])
-        self.assertIn("File en pause", page.inner_text(".workGroup.queued"))
-        page.click("[data-a=continue]")
-        self.assertEqual(page.locator("[data-a=continue]").count(), 0)
-        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "running", "error"])  # Drive retient Colab, pas Flow
-        page.evaluate("command('drive', {}, data.assets[1])")
-        self.assertEqual(page.evaluate(states), ["waiting", "running", "running", "error"])
-        page.evaluate("command('hero', { number: 1 }, data.assets[0])")
-        page.clock.run_for(2000)
-        self.assertEqual(page.evaluate(states), ["queued", "running", "waiting", "error"])  # détouré, il attend Colab
-        self.assertIn("Colab occupé par « Canon léger »", page.inner_text(".workGroup.queued"))
-        page.clock.run_for(1500)
-        self.assertEqual(page.evaluate(states), ["waiting", "waiting", "waiting", "error"])  # l'avant de Canon libère Blender, Coffre a Colab
-        self.assertEqual(self.errors, [])
-
-    def test_erreur(self):
-        """Une erreur se lit et se relance ; arrêter puis reprendre rend la question en attente, sans toucher aux autres objets."""
-        page = self.page
-        self.open("error")
-        self.assertIn("Flow est resté inaccessible", page.inner_text(".live [role=alert]"))
-        page.click(".live [data-a=resume]")
-        self.assertEqual(self.state(), ["running", 2])
-        self.open("error", "atelier")
-        page.click("[data-a=answer]")
-        self.assertIn("Flow est resté inaccessible", page.inner_text("dialog"))
-        page.click("dialog [data-a=resume]")
-        self.assertEqual(self.state(), ["running", 2])
-
-        page.clock.install()
-        self.open("multi")
-        others = "data.assets.slice(1).map(a => runStatus(a))"
-        before = page.evaluate(others)
-        page.click(".live [data-a=stop]")
-        page.click("[data-a=halt]")
-        self.assertEqual(self.state(), ["stopping", 3])
-        self.assertEqual(page.locator(".live .actionbar :is(.stop, .primary)").count(), 0)  # rien à demander pendant le nettoyage
-        page.clock.run_for(1000)
-        self.assertEqual(self.state(), ["stopped", 3])
-        self.assertEqual(page.evaluate(others), before)
-        self.open("drive")
-        page.click(".live [data-a=stop]")
-        page.click("[data-a=halt]")
-        page.clock.run_for(1000)
-        page.click(".live [data-a=resume]")
-        self.assertEqual(page.evaluate("data.asset.steps[1].question"), "drive")
         self.assertEqual(self.errors, [])
 
     def test_repartir(self):
@@ -521,6 +338,48 @@ class Interface(unittest.TestCase):
         page.wait_for_function("viewers.length === 0")
         self.assertEqual(self.errors, [])
 
+    def test_gestion(self):
+        """La démo suit les mêmes règles : un groupe part avec ou sans ses variantes, et une reprise se restaure."""
+        page = self.page
+        self.open("multi")
+        names = "data.assets.filter(a => a.trashed).map(a => a.name)"
+        page.evaluate("ACTIONS.manage(data.assets.find(a => a.group).slug)")
+        page.click("dialog [data-a=discard]")
+        self.assertIn("2 variantes", page.inner_text("dialog"))
+        page.click("dialog [data-a=remove]")
+        self.assertEqual(page.evaluate(names), ["Gardiens"])
+        page.click("[data-a=trash]")
+        page.click("dialog [data-a^=restore-]")
+        self.assertEqual(page.evaluate("library().filter(a => a.parent === data.asset.slug).length"), 2)
+        page.evaluate("ACTIONS.manage(data.asset.slug)")
+        page.click("dialog [data-a=discard]")
+        page.click("dialog [data-a=remove-all]")
+        self.assertEqual(page.evaluate(names), ["Gardiens", "Golem de forge", "Garde de porcelaine"])
+
+        self.open("done")
+        page.evaluate("command('rerun', { step: 2, settings: data.asset.settings })")
+        self.assertEqual(self.state(), ["waiting", 2])
+        page.evaluate("ACTIONS.history()")
+        page.click("dialog [data-a^=archive-]")
+        self.assertIn("Vues de détail", page.inner_text("dialog"))
+        page.click("dialog .primary")
+        self.assertEqual((self.state(), page.evaluate("data.asset.passes.length")), (["done", -1], 8))
+        page.evaluate("ACTIONS.drive()")
+        page.click("dialog [data-a=cleanDrive]")
+        page.wait_for_function("!dialog.open")
+        self.assertEqual(page.evaluate("onDrive.map(one => one.name)"), ["Bélier cuirassé"])
+        self.assertEqual(self.errors, [])
+
+    def test_gpu_a_verifier(self):
+        """Colab reste en pause jusqu'à ce que l'utilisateur dise avoir vérifié."""
+        page = self.page
+        self.open("gpu", "suivi")
+        self.assertIn("Colab en pause", page.inner_text(".workGroup.queued"))
+        self.assertEqual(page.get_attribute("[role=alert] a", "href"), "https://colab.research.google.com/")
+        page.click("[role=alert] [data-a=continue]")
+        self.assertEqual(page.locator(".suivi [role=alert]").count(), 0)
+        self.assertEqual(self.errors, [])
+
     def test_import(self):
         """Un fichier importé est vérifié, remplace son étape et respecte ce qui manque."""
         page = self.page
@@ -563,7 +422,3 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.state(), ["ready", 0])
         self.assertEqual(page.evaluate("[data.asset.passes.length, data.asset.heroes.length]"), [0, 9])  # les anciennes propositions restent
         self.assertEqual(self.errors, [])
-
-
-if __name__ == "__main__":
-    unittest.main()

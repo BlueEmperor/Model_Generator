@@ -38,7 +38,7 @@ async function visit(id){
  requestAnimationFrame(()=>$('.live .head button')?.focus())
 }
 function displayName(a){
- return data.assets.some(b=>!b.trashed&&b!==a&&a.project===b.project&&a.group===b.group&&a.name===b.name)?`${a.name} · ${a.slug}`:a.name
+ return data.assets.some(b=>!b.trashed&&b.slug!==a.slug&&a.project===b.project&&a.group===b.group&&a.name===b.name)?`${a.name} · ${a.slug}`:a.name
 }
 function thumb(a){
  return `<span class="thumb">${a.thumb?pic(a.thumb,'',a):ic('Box',18)}</span>`
@@ -112,6 +112,7 @@ function workList(key){
  const all=key==='queued'?data.queue.map(findAsset):data.assets
  return all.filter(a=>!(a.group&&key==='done')&&!a.trashed&&(!filter||a.project===filter)&&(runStatus(a)===key||key==='running'&&runStatus(a)==='stopping'))
 }
+const gpuNotice=()=>data.held?`<div class="notice" role="alert"><p>${safe(data.held)} <a class="link" target="_blank" rel="noreferrer" href="https://colab.research.google.com/">Ouvrir Colab</a></p>${btn('continue','Check','C’est vérifié, reprendre la file')}</div>`:''
 function suivi(){
  const picker=listButton('projectFilter','Filtrer par projet',filter,[{value:'',text:'Tous les projets'},...data.projects.map(p=>({value:p.id,text:p.name}))],id=>{filter=id;render()})
  const sections=Object.entries(groups).map(([key,title])=>{
@@ -123,6 +124,7 @@ function suivi(){
  }).join('')
  const next=workList('waiting')[0]
  return `<main class="suivi"><div class="track"><div class="row"><h1 class="grow">Suivi</h1>${picker}</div>
+ ${gpuNotice()}
  ${offerNext&&next?btn('decide-'+next.slug,'ArrowRight',`Suivant · ${safe(next.name)}`,'border nextJob'):''}
  ${sections||'<p class="empty">Aucun travail à suivre.</p>'}</div></main>`
 }
@@ -170,19 +172,37 @@ const navigationActions={
  switchProject(project){dialog.close();resetNavigation();send('select',{project})},
  newProject(){popup('Créer un projet',`<form data-kind="project"><label>Nom du projet<input required pattern=".*\\S.*" name="name"></label>${footer(cancel(),submit('Créer'))}</form>`)},
  openFolder(){popup('Ouvrir un projet',`<form data-kind="open"><label>Dossier du projet<input required name="path" placeholder="~/Documents/Projets_3D/Forge"></label>${footer(cancel(),submit('Ouvrir'))}</form>`)},
- paths(){popup('Emplacement et export',`<form data-kind="paths"><p>Pour déplacer ce projet, déplace son dossier, puis ouvre-le à sa nouvelle place.</p><label>Dossier du projet<input readonly name="path" value="${safe(project().path)}"></label><label>Copie du GLB<input name="output" placeholder="Facultatif" value="${safe(project().output)}"></label>${footer(cancel(),submit('Enregistrer'))}</form>`)},
+ paths(){popup('Emplacement et export',`<form data-kind="paths"><p>Dossier du projet : <code>${safe(project().path)}</code></p><div class="files">${btn('relocate','FolderOutput','Déplacer le projet')}${btn('storage','HardDrive','Stockage et nettoyage')}</div><label>Copie du GLB<input name="output" placeholder="Facultatif" value="${safe(project().output)}"></label>${footer(cancel(),submit('Enregistrer'))}</form>`)},
+ relocate(){popup('Déplacer le projet',`<form data-kind="relocate"><p>Tout est copié et vérifié avant d’ouvrir la nouvelle place. L’ancien dossier reste intact, tu choisiras ensuite de le garder ou non. Pendant la copie, ce projet ne peut ni changer ni calculer.</p><label>Nouveau dossier, qui n’existe pas encore<input required pattern=".*\\S.*" name="path" value="${safe(project().path)}"></label><p id="copying" role="status" hidden>Copie et vérification en cours…</p>${footer(cancel(),submit('Déplacer'))}</form>`)},
+ removeOld(){confirmAction('removeOld')},
+ storage(){lookup('Stockage · '+safe(project().name),'storage',{project:data.project},storageView)},
+ emptyAsk(){confirmation('Vider la corbeille ?',`${plural(stored.trashed,'objet sera supprimé','objets seront supprimés')} définitivement, archives comprises : ${bytes(stored.trash)}. Plus rien ne pourra être restauré.`,'emptyTrash','Supprimer définitivement')},
+ async emptyTrash(){if(!await confirmAction('emptyTrash'))navigationActions.storage()},
+ purgeAsk(id){confirmation('Supprimer ces archives ?',`Les anciennes reprises de ${safe(displayName(findAsset(id)))} seront supprimées définitivement : ${bytes(stored.assets.find(one=>one.asset===id).archives)}. Ses résultats actuels restent, mais son historique n’aura plus rien à restaurer.`,'purge-'+id,'Supprimer définitivement')},
+ async purge(id){if(!await confirmAction('purge',target(findAsset(id))))navigationActions.storage()},
+ drive(){lookup('Nettoyer sur Drive','drive',{project:data.project},driveView)},
+ async cleanDrive(){
+  const button=$('.dfoot .primary'),refused=await confirmAction('cleanDrive',{keys:removable.map(one=>one.key)})
+  if(!refused)notify('Ces calculs ne sont plus sur Drive.')
+  else if(button.isConnected)navigationActions.drive() // ce qui reste, à essayer de nouveau
+ },
  rename(){
   popup('Renommer ou ranger',`<form data-kind="rename"><label>Titre<input required pattern=".*\\S.*" name="name" value="${safe(data.asset.name)}"></label><label>Dossier<input list="folders" name="folder" value="${safe(data.asset.folder)}" placeholder="Aucun dossier"><datalist id="folders">${project().folders.map(f=>`<option value="${safe(f)}"></option>`).join('')}</datalist></label>${footer(cancel(),submit('Enregistrer'))}</form>`)
  },
  duplicate(){popup('Dupliquer depuis…',`<div class="files">${data.asset.steps.map((s,i)=>btn('copyStep-'+i,STEP_UI[i].icon,safe(s.name),'','',data.asset.steps.slice(0,i).every(s=>s.status==='done')?'':'disabled')).join('')}</div>`)},
  copyStep(i){query='';confirmAction('duplicate',{step:+i})},
- discard(){confirmation('Mettre à la corbeille ?',`${safe(displayName(data.asset))} sera retiré de la file. Tu pourras le restaurer sans relancer le calcul.`,'remove','Mettre à la corbeille')},
- remove(){selection.delete(data.asset.slug);confirmAction('trash',{trashed:true})},
+ discard(){
+  const a=data.asset,name=safe(displayName(a)),count=library().filter(b=>b.parent===a.slug).length
+  if(!count)return confirmation('Mettre à la corbeille ?',`${name} quittera la bibliothèque et la file. Tu pourras le restaurer sans relancer de calcul.`,'remove','Mettre à la corbeille')
+  popup('Mettre à la corbeille ?',`<p>${name} réunit ${plural(count,'variante','variantes')}. Si tu retires le groupe seul, elles restent dans la bibliothèque avec leurs résultats. Tout ce qui part quitte aussi la file, et peut être restauré sans relancer de calcul.</p>
+  ${footer(cancel(),btn('remove-all','Trash',`Tout retirer (${count+1})`,'border'),btn('remove','','Retirer le groupe seul','primary'))}`)
+ },
+ remove(all){selection.clear();confirmAction('trash',{variants:!!all})},
  trash(){
   const rows=data.assets.filter(a=>a.trashed&&a.project===data.project)
-  popup('Corbeille',`<div class="files">${rows.map(a=>btn('restore-'+a.slug,'RotateCcw',`<span class="ellipsis">${safe(a.name)}</span><small>Restaurer</small>`)).join('')||'<p>La corbeille est vide.</p>'}</div>`)
+  popup('Corbeille',`<div class="files">${rows.map(a=>btn('restore-'+a.slug,'RotateCcw',`<span class="ellipsis">${safe(a.name)}</span><small>Restaurer</small>`)).join('')||'<p>La corbeille est vide.</p>'}</div>${footer(btn('storage','HardDrive','Stockage','border'))}`)
  },
- restore(id){dialog.close();command('trash',{trashed:false},findAsset(id));visit(id)},
+ restore(id){dialog.close();command('untrash',{},findAsset(id));visit(id)},
  finished(){finishedOpen=!finishedOpen;render()},
  async decide(id){if(await selectObject(id))ACTIONS.answer()},
  retry(id){command('resume',{},findAsset(id))},
@@ -192,6 +212,31 @@ const navigationActions={
  continue(){command('continue')},
  removeQueue(id){command('dequeue',{},findAsset(id))},
  async result(id){if(await selectObject(id))location.hash='atelier'}
+}
+const bytes=n=>n<1e9?integer(Math.ceil(n/1e6))+' Mo':(n/1e9).toFixed(1).replace('.',',')+' Go'
+let stored=null,removable=[] // ce que montrent les fenêtres Stockage et Drive
+function storageView(sizes){
+ stored=sizes
+ const rows=sizes.assets.map(({asset,archives})=>btn('purgeAsk-'+asset,'Trash',`<span class="ellipsis">${safe(displayName(findAsset(asset)))}</span><small>${bytes(archives)}</small>`,'','Supprimer les archives · '+findAsset(asset).name))
+ return `<div class="affected"><p>Résultats · <b>${bytes(sizes.results)}</b></p><p>Archives · <b>${bytes(sizes.archives)}</b></p><p>Corbeille · <b>${bytes(sizes.trash)}</b></p></div>
+ <p>${sizes.archives+sizes.trash?`Tu peux récupérer jusqu’à ${bytes(sizes.archives+sizes.trash)}. Rien n’est supprimé sans ton accord.`:'Rien à récupérer : il n’y a que des résultats actuels.'}</p>
+ <div class="files">${sizes.trash?btn('emptyAsk','Trash',`Vider la corbeille<small>${plural(sizes.trashed,'objet','objets')} · ${bytes(sizes.trash)}</small>`):''}</div>
+ ${rows.length?`<h3>Archives par objet</h3><div class="files">${rows.join('')}</div>`:''}
+ ${footer(btn('drive','Cloud','Nettoyer sur Drive','border'),btn('close','Check','Terminé','primary'))}`
+}
+function driveView({items,others}){
+ removable=items.filter(one=>!one.kept)
+ const row=({name,key,size,kept})=>`<p>${safe(name)} <small>${safe(key.split('-').at(-1))} · ${bytes(size)}${kept?' · '+safe(kept):''}</small></p>`
+ const block=(title,list)=>list.length?`<div class="affected"><b>${title}</b>${list.map(row).join('')}</div>`:''
+ const size=removable.reduce((sum,one)=>sum+one.size,0)
+ return `<p>${items.length?'Les calculs du brut 3D que ce projet a laissés sur ton Drive. Les fichiers de cette machine ne changent pas.':'Ce projet n’a rien laissé sur ton Drive.'}</p>
+ ${block('À supprimer',removable)}${block('À garder',items.filter(one=>one.kept))}
+ ${others?`<p>${plural(others,'autre élément n’est pas reconnu ou vient','autres éléments ne sont pas reconnus ou viennent')} d’un autre projet : rien n’y touche.</p>`:''}
+ ${footer(btn('close','','Fermer'),removable.length?btn('cleanDrive','Trash',`Supprimer ${plural(removable.length,'calcul','calculs')} de Drive · ${bytes(size)}`,'primary'):'')}`
+}
+function movedForm(old){
+ if(!dialog.querySelector('[data-kind=relocate]'))return notify('Projet déplacé. L’ancien dossier est toujours là.') // la fenêtre a été fermée entre-temps
+ popup('Projet déplacé',`<p>Chaque fichier a été vérifié à sa nouvelle place. L’ancien dossier est intact : <code>${safe(old)}</code></p><p>Le supprimer est définitif. S’il a changé depuis la copie, il sera gardé.</p>${footer(btn('removeOld','Trash','Supprimer l’ancien dossier','border danger'),btn('close','Check','Le garder','primary'))}`)
 }
 /** Le dossier ouvert est la copie d’un projet toujours en place. */
 function copyForm(path,other){
@@ -204,6 +249,12 @@ const navigationForms={
  open(form){resetNavigation();confirmAction('open',{path:form.get('path').trim()})},
  copy(form){confirmAction('open',Object.fromEntries(form))},
  paths(form){confirmAction('project',Object.fromEntries(form))},
+ async relocate(form){
+  const copying=$('#copying')
+  copying.hidden=false
+  await confirmAction('relocate',{path:form.get('path').trim()})
+  copying.hidden=true
+ },
  rename(form){confirmAction('edit',{changes:{name:form.get('name').trim(),folder:form.get('folder').trim()}});render()}
 }
 
