@@ -221,8 +221,9 @@ class Queue:
 
     def advance(self) -> None:
         """Dans l'ordre de la file, lance chaque objet autorisé dont l'outil est libre."""
+        reserved = []  # les outils promis à un objet dont le processus précédent se ferme encore : un suivant prendrait son tour
         for name in [] if self.closing else self.names:
-            if name not in self.allowed or (name in self.jobs and self.jobs[name].running):
+            if name not in self.allowed:
                 continue
             try:
                 asset = projects.find(name)
@@ -234,7 +235,10 @@ class Queue:
                 if tool is None:  # terminé juste avant une coupure brutale
                     self.leave(asset)
                     continue
-                if tool == self.held or len(self._users(tool)) >= config.PARALLEL[tool]:
+                if tool == self.held or len(self._users(tool)) + reserved.count(tool) >= config.PARALLEL[tool]:
+                    continue
+                if name in self.jobs and self.jobs[name].running:
+                    reserved.append(tool)
                     continue
                 self.allowed.discard(name)
                 pipeline.prepare(asset)

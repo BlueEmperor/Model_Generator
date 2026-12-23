@@ -174,6 +174,16 @@ server.serve()
 expect.set_options(timeout=15_000)  # les autres tests tournent en même temps
 
 
+real_killpg = os.killpg
+
+
+def killpg(pid, name):
+    """Un faux processus (MagicMock) a le numéro 1, et killpg(1) atteint tous les programmes de l'utilisateur : sa session se ferme."""
+    if type(pid) is not int or pid <= 1:
+        raise AssertionError(f"un test allait arrêter toute la session ({pid!r})")
+    real_killpg(pid, name)
+
+
 class Serveur(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -189,6 +199,7 @@ class Serveur(unittest.TestCase):
             patch.object(config, "SETTINGS_FILE", root / "reglages.json"),
             patch.object(jobs, "PIPELINE", [sys.executable, str(root / "fausse.py")]),
             patch.object(server, "queue"),
+            patch.object(jobs.os, "killpg", killpg),
             patch("services.limits.read", self.limits),
         ):
             target.start()
@@ -241,7 +252,9 @@ class Serveur(unittest.TestCase):
     def wait(self, condition):
         deadline = time.monotonic() + 15
         while not condition():
-            self.assertLess(time.monotonic(), deadline, list(server.queue.events))
+            queue = server.queue
+            jobs_now = {name: (job.tool, job.step, job.running, job.settled, job.stopped, job.process.poll()) for name, job in list(queue.jobs.items())}
+            self.assertLess(time.monotonic(), deadline, (queue.names, queue.allowed, queue.held, jobs_now, list(queue.events)))
             time.sleep(0.05)
 
     def create(self, *names):
@@ -389,6 +402,22 @@ class Serveur(unittest.TestCase):
                     self.assertEqual(self.data()["queue"], [])
                 job.running = False
                 job.finished.set()
+
+    def test_tour_garde(self):
+        """Un outil se libère pendant que le premier de la file ferme son processus précédent : le suivant ne prend pas son tour."""
+        coffre, hache = self.ready("Coffre", "Hache")
+        with patch.object(jobs.subprocess, "Popen"), patch.object(jobs.Job, "_listen"):
+            closing = server.queue.jobs[coffre.name] = jobs.Job(coffre, "Détourage", server.queue)
+            server.queue._write([coffre.name, hache.name])
+            closing._hear("relay")
+            server.queue.allowed.add(hache.name)
+            server.queue.advance()
+            self.assertNotIn(hache.name, server.queue.jobs)
+            server.queue.end(closing)
+            self.assertEqual((server.queue.jobs[coffre.name].tool, hache.name in server.queue.jobs), ("Colab", False))
+            job = server.queue.jobs[coffre.name]
+            job.running = False
+            job.finished.set()
 
     def test_arret_au_demarrage(self):
         """Un arrêt pendant les imports de la vraie pipeline n'est jamais perdu."""
