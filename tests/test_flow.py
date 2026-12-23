@@ -16,6 +16,8 @@ import config
 from services import flow
 
 # Ce que `_collect` lit de Flow. Une session de `asking` n'a plus de quota : elle attend le choix d'un autre modèle.
+# `refused` : Flow a d'abord essayé, et laisse une tuile en échec. `late` : les sessions ne sont listées qu'après ce délai, en ms.
+# `writing` : pendant ce délai, l'agent écrit encore ; la question est là, mais un clic se perd.
 PAGE = """
 <flow-base-prompt-box><div class="ProseMirror" contenteditable></div></flow-base-prompt-box>
 <flow-agent-panel></flow-agent-panel><main></main><div class="cdk-overlay-container"></div>
@@ -49,13 +51,16 @@ function open(session) {
   if (!session.asking) return
   const option = document.createElement('button')
   option.className = 'option-button'
-  option.innerText = 'Switch to Nano Banana 2.1'
-  option.onclick = () => { session.asking = false; option.remove(); setTimeout(draw, 200, session, 'Nano Banana 2.1') }
-  panel.append(option)
+  option.innerText = refused ? 'Use 🍌 Nano Banana 2.1 instead' : 'Switch to Nano Banana 2.1'
+  option.onclick = () => { if (busy()) return (option.disabled = true); session.asking = false; option.remove(); setTimeout(draw, 200, session, 'Nano Banana 2.1') }
+  panel.append(option, busy() ? ' stop' : ' arrow_forward')
 }
-function begin(all) {
-  window.sessions = all
+function begin([all, refused, late, writing]) {
+  const start = performance.now()
+  Object.assign(window, { sessions: late ? [] : all, refused, busy: () => performance.now() < start + writing })
   list()
+  if (late) setTimeout(() => { sessions = all; list() }, late)
+  if (refused) for (const session of all) if (session.asking) document.querySelector('main').append(document.createElement('flow-grid-tile-container'))
   for (const session of all) if (!session.asking) setTimeout(draw, 100, session, 'Nano Banana 3')
 }
 </script>"""
@@ -113,15 +118,16 @@ class Flow(unittest.TestCase):
                     self.assertEqual(tabs(), 0)
             browser.close()
 
-    def collect(self, prompts, asking):
+    def collect(self, prompts, asking, refused=False, late=0, writing=0):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome")
             page = browser.new_page()
+            page.set_default_timeout(1000)
             page.set_content(PAGE)
-            page.evaluate("all => begin(all)", [
+            page.evaluate("begin", [[
                 {"prompt": prompt, "message": flow.message(prompt, False, n + 1, len(prompts)), "asking": n in asking} for n, prompt in enumerate(prompts)
-            ])
-            with patch.object(flow, "_download", lambda _page, src: src), patch("builtins.print"):
+            ], refused, late, writing])
+            with patch.object(flow, "_download", lambda _page, src: src), patch.object(flow, "IMAGES_MAX_WAIT_S", 15), patch("builtins.print"):
                 images = list(flow._collect(page, prompts, ["Nano Banana 2.1"], imported=0))
             browser.close()
             return images
@@ -137,3 +143,15 @@ class Flow(unittest.TestCase):
         """Chaque image rejoint son texte, même mêlé à des textes identiques."""
         images = self.collect(["un canon", "un coffre", "un coffre"], asking={0})
         self.assertEqual({n: model for n, _, model in images}, {0: "Nano Banana 2.1", 1: "Nano Banana 3", 2: "Nano Banana 3"})
+
+    def test_quota_epuise_en_route(self):
+        """Vu en réel le 2026-12-23 : une génération refusée laisse une tuile, le bouton finit par « instead », et la liste des sessions tarde."""
+        images = self.collect(["un cactus"] * 4, asking={1, 3}, refused=True)
+        self.assertEqual(sorted(model for _, _, model in images), ["Nano Banana 2.1"] * 2 + ["Nano Banana 3"] * 2)
+        images = self.collect(["un phare"] * 2, asking={0, 1}, late=1500)
+        self.assertEqual([model for _, _, model in images], ["Nano Banana 2.1"] * 2)
+
+    def test_question_pendant_que_l_agent_ecrit(self):
+        """Vu en réel le 2026-12-23 : une réponse donnée avant la fin de son message ne part jamais."""
+        images = self.collect(["un phare"] * 2, asking={0, 1}, writing=3000)
+        self.assertEqual([model for _, _, model in images], ["Nano Banana 2.1"] * 2)

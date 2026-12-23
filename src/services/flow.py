@@ -278,7 +278,7 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
     reuse_button = "button:has(mat-icon:text-is('redo'))"  # absent des images importées
     ready = page.locator(f"flow-image-tile:has({reuse_button}) img.image[data-media-id][src]")
     editor = page.locator(f"{PROMPT_BOX} div.ProseMirror").first
-    tiles = page.locator("flow-grid-tile-container")  # images importées, générées et en cours
+    tiles = page.locator("flow-grid-tile-container")  # images importées, générées, en cours, et refusées faute de quota
     turns = itertools.count()
     answered: set[int] = set()  # sessions dont la question de quota a reçu une réponse
     last_answer = time.monotonic()
@@ -311,9 +311,8 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
             link.event("Flow", f"{len(prompts) - len(found)} image(s) manquante(s) sur {len(prompts)}, voir {page.url}", level="warning")
             return
         page.wait_for_timeout(500)
-        if tiles.count() - imported >= len(prompts):
-            continue  # toutes les générations ont démarré : plus aucune question à attendre
-        if len(answered) == len(prompts) and time.monotonic() > last_answer + ANSWER_MAX_WAIT_S:
+        started = tiles.count() - imported >= len(prompts)  # ne prouve pas qu'aucune question ne viendra : une génération refusée a aussi sa tuile
+        if not started and len(answered) == len(prompts) and time.monotonic() > last_answer + ANSWER_MAX_WAIT_S:
             answered.clear()  # une réponse est restée sans effet, ou le modèle de repli n'a plus de quota non plus
         if len(answered) < len(prompts):
             n = _open_session(page, next(turns), len(prompts))
@@ -323,13 +322,20 @@ def _collect(page: Page, prompts: list[str], fallbacks: list[str], imported: int
 
 
 def _open_session(page: Page, turn: int, count: int) -> int | None:
-    """Ouvre les sessions à tour de rôle : seule celle qui est ouverte montre sa question. Rend l'indice de sa demande."""
+    """Ouvre les sessions à tour de rôle : seule celle qui est ouverte montre sa question. Rend l'indice de sa demande.
+
+    None si elle ne peut pas encore recevoir de réponse : Flow met parfois plus de 30 s à lister les sessions, et un choix fait
+    pendant que l'agent écrit se perd sans message.
+    """
     _open_history(page)
     sessions = page.locator(f"{PANEL} button.session-item-button")
-    sessions.first.wait_for()
-    sessions.nth(turn % sessions.count()).dispatch_event("click")
+    if not (listed := sessions.count()):
+        return None
+    sessions.nth(turn % listed).dispatch_event("click")
     page.wait_for_timeout(500)
     text = " ".join(page.locator(PANEL).inner_text().split())
+    if text.endswith(" stop"):  # l'icône du bouton d'envoi tant que l'agent écrit, « arrow_forward » ensuite
+        return None
     return next((n for n in range(count) if _mark(n + 1, count) in text), None)
 
 
@@ -343,7 +349,7 @@ def _switch_model(page: Page, fallbacks: list[str]) -> bool:
     if not offered:
         return False
     for model in fallbacks:
-        option = options.filter(has_text=re.compile(rf"{re.escape(model)}\s*(prompt_suggestion)?\s*$"))  # texte de l'icône
+        option = options.filter(has_text=re.compile(rf"{re.escape(model)}(\s+instead)?\s*(prompt_suggestion)?\s*$"))  # « Switch to X » ou « Use X instead », puis le texte de l'icône
         if option.count():
             link.event("Flow", f"Quota insuffisant, passage à {model}", level="warning")
             option.first.dispatch_event("click")

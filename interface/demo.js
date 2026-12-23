@@ -30,7 +30,7 @@ const states = {
  error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
 }
 // Comme TOOLS (pipeline.py) et PARALLEL (config.py), sans Gemini : ici, les idées et les images ne font qu’un.
-const PARALLEL={Flow:3,'GPU local':1,Colab:1,Blender:3,Agent:1}
+const PARALLEL={Flow:1,'GPU local':1,Colab:1,Blender:3,Agent:1}
 const tool=a=>[a.run.hero&&!a.run.extra?'GPU local':'Flow',a.settings.where==='local'?'GPU local':'Colab',a.run.front?'Flow':'Blender','Agent'][liveStep(a)]
 const users=a=>data.assets.filter(b=>b!==a&&busy(b)&&tool(b)===tool(a))
 const free=a=>users(a).length<PARALLEL[tool(a)]
