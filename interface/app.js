@@ -4,7 +4,7 @@ const $$ = (s) => document.querySelectorAll(s)
 const app = $('#app'),
   dialog = $('#dialog'),
   toast = $('#toast')
-const SCREENS = { pipeline: 'PanelsTopLeft', suivi: 'Activity', atelier: 'Columns2' }
+const SCREENS = { pipeline: 'PanelsTopLeft', suivi: 'Activity', atelier: 'Columns2', flux: 'Flux' }
 const FACES = [
   ['front', 'Avant'],
   ['back', 'Arrière'],
@@ -42,7 +42,7 @@ const QUESTIONS = {
 // Ce que la page ajoute à chaque étape : icône, réglages et bouton des trois premières.
 const STEP_UI = [
   { icon: 'Images', settings: ['model', 'count', 'cut'], action: 'gallery', actionLabel: 'Choisir le héros' },
-  { icon: 'Box', settings: ['where', 'gpu', 'quality', 'texture', 'faces'], action: 'viewer-raw', actionLabel: 'Voir le brut' },
+  { icon: 'Box', settings: ['where', 'raw', 'gpu', 'quality', 'texture', 'faces'], action: 'viewer-raw', actionLabel: 'Voir le brut' },
   { icon: 'Scan', settings: ['clay', 'iou', 'autoViews'], action: 'faces', actionLabel: 'Vérifier les vues' },
   { icon: 'Boxes', settings: ['agent', 'agentModel', 'effort'] },
 ]
@@ -57,6 +57,7 @@ const FIELDS = {
   count: { label: 'Propositions', min: 1, max: 8 },
   cut: { label: 'Détourage' },
   where: { label: 'Calcul du brut', options: ['local', 'colab'] },
+  raw: { label: 'Modèle 3D', options: ['TRELLIS.2', 'Pixal3D'] },
   gpu: { label: 'Priorité GPU', options: ['L4 → A100', 'A100 → L4', 'L4', 'A100'] },
   texture: { label: 'Texture', options: ['1024', '2048', '4096'] },
   faces: { label: 'Faces cibles', min: 1000, max: 5000000 },
@@ -70,7 +71,7 @@ const FIELDS = {
   chrome: { label: 'Chrome' },
   port: { label: 'Port de Chrome', min: 1, max: 65535 },
   profile: { label: 'Profil Chrome' },
-  quality: { label: 'TRELLIS.2', options: ['512', '1024_cascade', '1536_cascade'] },
+  quality: { label: 'Résolution', options: ['512', '1024_cascade', '1536_cascade'] },
   retry: { label: 'Pause GPU (s)', min: 1, max: 7200 },
   wait: { label: 'Attente max. (s)', min: 1, max: 86400 },
 }
@@ -177,7 +178,7 @@ function faceGallery(filter) {
 }
 function fileList() {
   const asset = data.asset
-  const { run, heroes, passes, critiques } = asset
+  const { run, heroes, passes, critiques, defects } = asset
   const files = [
     heroes.length && ['gallery', 'Images', 'proposals/', plural(heroes.length, 'image', 'images')],
     run.hero && ['image-hero', 'Image', 'hero_cut.png', 'Héros'],
@@ -185,6 +186,7 @@ function fileList() {
     images(2).length && ['faces', 'Images', 'views/', plural(images(2).length, 'vue', 'vues')],
     passes.length && ['atelier', 'History', 'rebuild/passes/', plural(passes.length, 'passe', 'passes')],
     critiques.length && ['critique', 'FileText', 'rebuild/critique_*.md', plural(critiques.length, 'critique', 'critiques')],
+    defects.length && ['critique', 'TriangleAlert', 'rebuild/defauts.md', defectSummary()],
     data.asset.report && ['report', 'FileText', 'rebuild/report.md', 'Rapport'],
     run.model && ['viewer', 'Box', 'rebuild/model.glb', 'Vue 3D'],
   ].filter(Boolean)
@@ -227,10 +229,20 @@ function archiveForm(id) {
   popup('Restaurer cette reprise ?', `<p>Reviennent : ${steps.map((i) => safe(data.asset.steps[i].name)).join(' · ')}. Ce qu’ils remplacent rejoint l’historique.</p>
     ${consequences(steps[0], { images: gallery, launch: false })}${footer(cancel(), btn('restoreArchive-' + id, 'RotateCcw', 'Restaurer', 'primary'))}`)
 }
+const defectSummary = ({ defects } = data.asset) => `${plural(defects.filter((defect) => defect.open).length, 'défaut ouvert', 'défauts ouverts')} sur ${defects.length}`
+/** La liste suivie par les critiques : les défauts ouverts d’abord, les plus importants en tête. */
+function defectList() {
+  const { defects } = data.asset
+  if (!defects.length) return ''
+  const sorted = defects.toSorted((a, b) => b.open - a.open || a.priority - b.priority || a.number - b.number)
+  const line = ({ number, priority, expected, state, open }) =>
+    `<li class="${open ? 'open' : ''}"><b>N° ${safe(number)} · Priorité ${safe(priority)}</b><span>${safe(state || 'État non précisé')}</span><p>${safe(expected)}</p></li>`
+  return `<h3>${defectSummary()}</h3><ul class="defects">${sorted.map(line).join('')}</ul>`
+}
 function critiqueList() {
   const critique = ({ number, pass, text }) =>
     `<h3>Critique ${number}</h3><p class="plain">${safe(text)}</p>${data.asset.passes[pass - 1] ? btn('pass-' + pass, 'Columns2', 'Examiner la passe ' + pad(pass), 'border') : ''}`
-  popup('Critiques indépendantes', `<div class="crit">${data.asset.critiques.map(critique).join('') || '<p>Aucune critique pour l’instant.</p>'}</div>`)
+  popup('Critiques indépendantes', `<div class="crit">${defectList()}${data.asset.critiques.map(critique).join('') || '<p>Aucune critique pour l’instant.</p>'}</div>`)
 }
 
 Object.assign(STATUS,{
@@ -278,7 +290,7 @@ function header(){
  <nav aria-label="Écrans">${links.join('')}</nav>
  <div class="row tools">${screen==='pipeline'?btn('drawer','PanelLeft','','drawerButton','Bibliothèque'):''}
  ${screen==='atelier'&&library().length?listButton('assetSelect','Objet',data.asset.slug,library().filter(a=>!a.group).map(a=>({value:a.slug,text:displayName(a),hint:STATUS[runStatus(a)].label})),selectObject):''}
- ${project()?btn('new','Plus','Nouvel objet','primary quick'):''}${btn('services','Gear','','','Réglages de la machine')}</div></header>`
+ ${screen!=='flux'&&project()?btn('new','Plus','Nouvel objet','primary quick'):''}${btn('services','Gear','','','Réglages de la machine')}</div></header>`
 }
 function dock(){
  const events=data.asset?.events??[]
@@ -354,6 +366,17 @@ function render(){
    if(+reference.slice(1)>a.passes.length)reference='hero'
  }
  document.title=(interventions().length||data.held?'À toi · ':'')+'Model Generator'
+ if(screen==='flux'){
+  // Les mises à jour de la pipeline ne doivent pas interrompre la saisie ou le flux.
+  if(flux.page.isConnected) app.querySelector('header').outerHTML=header()
+  else {
+   app.innerHTML=header()
+   flux.enter()
+  }
+  flux.sync()
+  return
+ }
+ flux.leave()
  preserving(()=>{
   app.innerHTML=header()+({pipeline,suivi,atelier:()=>a&&!a.group?atelier():welcome()}[screen]())+dock()+(consoleTab?consolePanel():'')
  })

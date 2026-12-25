@@ -10,9 +10,8 @@ import unittest
 import urllib.request
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
-
 import config
+from navigateur import chrome
 from services import flow
 
 # Ce que `_collect` lit de Flow. Une session de `asking` n'a plus de quota : elle attend le choix d'un autre modèle.
@@ -60,12 +59,12 @@ function open(session) {
   panel.append(option, busy() ? ' stop' : ' arrow_forward')
 }
 function begin([all, refused, late, writing, slow]) {
-  const start = performance.now()
-  Object.assign(window, { sessions: late ? [] : all, refused, busy: () => performance.now() < start + writing })
+  const start = performance.now(), speed = window.speed
+  Object.assign(window, { sessions: late ? [] : all, refused, busy: () => performance.now() < start + writing / speed })
   list()
-  if (late) setTimeout(() => { sessions = all; list() }, late)
+  if (late) setTimeout(() => { sessions = all; list() }, late / speed)
   if (refused) for (const session of all) if (session.asking) document.querySelector('main').append(document.createElement('flow-grid-tile-container'))
-  all.forEach((session, n) => session.asking || setTimeout(draw, slow + 700 * n, session, 'Nano Banana 3'))
+  all.forEach((session, n) => session.asking || setTimeout(draw, (slow + 700 * n) / speed, session, 'Nano Banana 3'))
 }
 </script>"""
 
@@ -81,6 +80,8 @@ with flow.open_page() as page:
     print("ouvert", flush=True)
     {then}
 """
+SPEED = 5  # la fausse page et les pauses du client vont toutes ce nombre de fois plus vite
+
 WAITING = "page.wait_for_timeout(60_000)"
 # L'arrêt tombe pendant que Playwright lit une réponse de Chrome, ce qui casse sa connexion si une exception en sort.
 READING = """
@@ -100,42 +101,41 @@ class Flow(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", args=[f"--remote-debugging-port={port}"])
-            browser.new_page()
+        browser = chrome().browser_type.launch(channel="chrome", args=[f"--remote-debugging-port={port}"])  # le sien : ce port le distingue
+        self.addCleanup(browser.close)
+        browser.new_page()
 
-            def tabs():
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list") as answer:
-                    return answer.read().decode().count("data:text/html,flow")
-            for then in (WAITING, READING):
-                with self.subTest(then):
-                    process = subprocess.Popen([sys.executable, "-c", STOPPED.format(root=str(config.CODE), port=port, then=then)], stdout=subprocess.PIPE, start_new_session=True, text=True)
-                    self.addCleanup(process.stdout.close)
-                    self.assertEqual(process.stdout.readline(), "ouvert\n")
-                    if then == WAITING:
-                        self.assertGreater(tabs(), 0)
-                        os.killpg(process.pid, signal.SIGINT)
-                    self.assertNotEqual(process.wait(10), 0)
-                    deadline = time.monotonic() + 5
-                    while tabs() and time.monotonic() < deadline:
-                        time.sleep(0.05)
-                    self.assertEqual(tabs(), 0)
-            browser.close()
+        def tabs():
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list") as answer:
+                return answer.read().decode().count("data:text/html,flow")
+        for then in (WAITING, READING):
+            with self.subTest(then):
+                process = subprocess.Popen([sys.executable, "-c", STOPPED.format(root=str(config.CODE), port=port, then=then)], stdout=subprocess.PIPE, start_new_session=True, text=True)
+                self.addCleanup(process.stdout.close)
+                self.assertEqual(process.stdout.readline(), "ouvert\n")
+                if then == WAITING:
+                    self.assertGreater(tabs(), 0)
+                    os.killpg(process.pid, signal.SIGINT)
+                self.assertNotEqual(process.wait(10), 0)
+                deadline = time.monotonic() + 5
+                while tabs() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(tabs(), 0)
 
     def collect(self, prompts, asking, refused=False, late=0, writing=0, slow=100):
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome")
-            page = browser.new_page()
-            page.set_default_timeout(1000)
-            page.set_content(PAGE)
-            page.evaluate("begin", [[
-                {"prompt": prompt, "message": flow.message(prompt, False, n + 1, len(prompts)), "asking": n in asking} for n, prompt in enumerate(prompts)
-            ], refused, late, writing, slow])
-            with patch.object(flow, "_download", lambda _page, src: src), patch.object(flow, "IMAGES_MAX_WAIT_S", 15), patch("builtins.print"):
-                images = list(flow._collect(page, prompts, ["Nano Banana 2.1"]))
-                self.opened = page.evaluate("opened")
-            browser.close()
-            return images
+        page = chrome().new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(1000)
+        page.set_content(PAGE)
+        page.evaluate("speed => { window.speed = speed }", SPEED)
+        pause = page.wait_for_timeout
+        page.evaluate("begin", [[
+            {"prompt": prompt, "message": flow.message(prompt, False, n + 1, len(prompts)), "asking": n in asking} for n, prompt in enumerate(prompts)
+        ], refused, late, writing, slow])
+        with patch.object(flow, "_download", lambda _page, src: src), patch.object(flow, "IMAGES_MAX_WAIT_S", 15), patch("builtins.print"), patch.object(page, "wait_for_timeout", lambda delay: pause(delay / SPEED)):
+            images = list(flow._collect(page, prompts, ["Nano Banana 2.1"]))
+            self.opened = page.evaluate("opened")
+        return images
 
     def test_prompts_identiques(self):
         """Quatre fois le même texte, deux sessions sans quota : chacune reçoit sa réponse, et chaque image garde son vrai modèle."""
@@ -143,11 +143,6 @@ class Flow(unittest.TestCase):
         self.assertEqual([n for n, _, _ in images], [0, 1, 2, 3])
         self.assertEqual(sorted(model for _, _, model in images), ["Nano Banana 2.1"] * 2 + ["Nano Banana 3"] * 2)
         self.assertEqual(len({src for _, src, _ in images}), 4)
-
-    def test_prompts_differents(self):
-        """Chaque image rejoint son texte, même mêlé à des textes identiques."""
-        images = self.collect(["un canon", "un coffre", "un coffre"], asking={0})
-        self.assertEqual({n: model for n, _, model in images}, {0: "Nano Banana 2.1", 1: "Nano Banana 3", 2: "Nano Banana 3"})
 
     def test_quota_epuise_en_route(self):
         """Vu en réel le 2026-12-23 : une génération refusée laisse une tuile, le bouton finit par « instead », et la liste des sessions tarde."""

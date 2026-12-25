@@ -5,8 +5,8 @@ D'une idée en mots à un modèle 3D propre : un programme Python local, piloté
 ## Où est quoi
 
 - `main.py` : le lancement (`uv run main.py`). Tout le code Python est dans `src/`.
-- `src/server.py` reçoit les ordres de la page, `jobs.py` tient la file, `pipeline.py` enchaîne les étapes dans un processus par objet, `snapshot.py` donne à la page ce qu'elle affiche, `projects.py` et `state.py` lisent et écrivent les fiches, `history.py` restaure les reprises, `storage.py` mesure et nettoie le disque et Drive.
-- `src/steps/` : une étape = un fichier. `src/services/` : les outils externes (Flow, Colab, trellis.cpp, Blender, bac à sable). `src/config.py` : toutes les valeurs.
+- `src/server.py` reçoit les ordres de la page, `jobs.py` tient la file, `pipeline.py` enchaîne les étapes dans un processus par objet, `snapshot.py` donne à la page ce qu'elle affiche, `projects.py` et `state.py` lisent et écrivent les fiches, `camera.py` retrouve d'où le dessin est vu, `history.py` restaure les reprises, `storage.py` mesure et nettoie le disque et Drive, `check.py` et `outils.py` sont lancés par l'agent de reconstruction.
+- `src/steps/` : une étape = un fichier. `src/services/` : les outils externes (Flow, Colab, trellis.cpp, flux d'images, Blender, bac à sable). `src/config.py` : toutes les valeurs.
 - `interface/` : la page, sans framework. La table de ses fichiers est dans `interface/README.md`. `demo.js` simule le serveur.
 - `consignes/` : ce que lit l'agent de reconstruction. `colab/` : le notebook.
 - `donnees/` : réglages et projets de cette machine, hors de git. `assets/` : anciens objets, à ne jamais modifier.
@@ -20,12 +20,12 @@ D'une idée en mots à un modèle 3D propre : un programme Python local, piloté
 
 ## Tests
 
-`uv run tests/lancer.py` (environ 40 s, n'affiche que les échecs), ou avec des mots pour n'en lancer qu'une partie : `uv run tests/lancer.py colab test_file`. Toujours par ce lanceur. Un comportement se teste contre le vrai serveur (`test_serveur.py`), pas contre `demo.js`.
+`uv run tests/lancer.py` (environ 35 s, n'affiche que les échecs), ou avec des mots pour n'en lancer qu'une partie : `uv run tests/lancer.py colab test_file`. Toujours par ce lanceur. Un comportement se teste contre le vrai serveur (`test_serveur.py`), pas contre `demo.js`.
 
 ## Règles
 
 - Ne jamais lancer Flow, Colab, ni un agent de la pipeline (agy, codex, claude) sans l'accord de l'utilisateur : ils consomment ses quotas.
-- Dans les tests, ne pas retirer le `killpg` protégé de `test_serveur.py`, et ne jamais laisser une fausse pipeline appeler les vraies étapes.
+- Dans les tests, ne pas retirer le `killpg` protégé de `test_serveur.py`, ouvrir les pages avec `navigateur.chrome()`, et ne jamais laisser une fausse pipeline appeler les vraies étapes.
 - Code lisible, chaque valeur définie à un seul endroit, ni couche ni option non demandée.
 - L'état d'un objet = les fichiers de son dossier. Une étape lit ses réglages avec `state.setting`, jamais `config`.
 - Ne pas chercher dans `interface/media/` ni `interface/vendor/` : `robot.js` fait 7 Mo sur une ligne.

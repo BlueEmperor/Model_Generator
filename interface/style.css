@@ -1027,6 +1027,37 @@ figcaption .low {
 .crit h3:not(:first-child) {
   margin-top: 18px;
 }
+.defects {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.defects li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.defects p {
+  flex-basis: 100%;
+}
+.defects .open {
+  border-left: 3px solid var(--warn);
+  background: var(--soft);
+}
+.defects .open span {
+  color: var(--warn);
+}
+.defects .open :is(b, p) {
+  color: var(--text);
+}
 #toast {
   inset: auto auto 64px 50%;
   margin: 0;

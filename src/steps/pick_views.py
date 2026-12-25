@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_fill_holes
 
 import link
 from state import save_png, setting
@@ -73,6 +72,8 @@ def score(clay_file: Path, painted_file: Path) -> float:
 
 def silhouette_iou(clay_file: Path, painted_file: Path) -> float:
     """Part commune des deux silhouettes, sans recadrage : un objet décalé fausserait la lecture sur la grille."""
+    from scipy.ndimage import binary_fill_holes  # lent à charger : seulement ici, pas à chaque départ de la pipeline
+
     masks = []
     for path in (clay_file, painted_file):
         with Image.open(path) as image:

@@ -1,11 +1,10 @@
 """Étape 1a : les idées. Antigravity (Gemini) invente un titre, une description et une palette par proposition."""
 
 import json
-import subprocess
 from pathlib import Path
 
-import config
 import link
+from services import gemini
 from state import hero_ready, pending, save_json
 
 TIMEOUT_S = 300
@@ -64,16 +63,7 @@ def _ask(subject: str, count: int, already_proposed: list[str]) -> list[dict]:
         lines.append(f"Already proposed, do something else: {', '.join(already_proposed)}.")
     lines.append("Answer only with the ideas. Do not use any tool and do not generate images.")
 
-    result = subprocess.run(
-        [config.AGY, "-p", "\n".join(lines), "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
-         "--print-timeout", f"{TIMEOUT_S}s"],
-        stdin=subprocess.DEVNULL,  # sinon agy peut attendre une saisie sans fin
-        capture_output=True, text=True, timeout=TIMEOUT_S + 60,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"agy a échoué : {(result.stderr or result.stdout).strip()[-500:]}")
-    answer = json.loads(result.stdout)
-    ideas = (answer.get("structured_output") or {}).get("ideas") or []
-    if answer.get("status") != "SUCCESS" or len(ideas) < count:
-        raise RuntimeError(f"agy a rendu {len(ideas)} idée(s) sur {count} : {answer.get('error') or answer.get('status')}")
+    ideas = gemini.ask("\n".join(lines), SCHEMA, TIMEOUT_S).get("ideas") or []
+    if len(ideas) < count:
+        raise RuntimeError(f"Gemini a rendu {len(ideas)} idée(s) sur {count}.")
     return ideas[:count]

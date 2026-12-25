@@ -14,18 +14,18 @@ import projects
 import settings
 from jobs import GPU_UNSURE
 from services import flow
-from state import card, fingerprint, hero_ready, load_json, origin, pending, series, title
+from state import card, fingerprint, hero_ready, load_json, origin, pending, series, setting, title
 from steps import clay, pick_views, rebuild, trellis, views
 
 # Les fichiers ou dossiers dont un seul dit qu'une étape a déjà été commencée.
 STARTED = [(), ("drive.json", "trellis"), ("views",), ("rebuild",)]  # le héros : voir `live`
-LOCAL_TASKS = ["TRELLIS.2", "Allègement"]  # le brut, sans Colab
+LOCAL_TASKS = {"TRELLIS.2": ["TRELLIS.2", "Allègement"], "Pixal3D": ["Angle de vue", "Pixal3D", "Redressement"]}  # le brut, sans Colab
 # Les quatre étapes de la page, celles de pipeline.STEPS : nom, tâches.
 STEPS = [
     ("Héros 2D", ["Idées", "Images Flow", "Choix du héros", "Détourage"]),
     ("Brut 3D", ["Envoi du héros", "GPU Colab", "Accès à Drive", "TRELLIS.2", "Récupération du GLB"]),
     ("Vues de détail", ["Rendus argile", "Avant de l’objet", "Peinture Flow", "Choix des vues", "Grilles"]),
-    ("Reconstruction", ["Première passe", "Première critique", "Seconde critique", "Rapport de l’agent", "Contrôle final"]),
+    ("Reconstruction", ["Première passe", "Première critique", "Seconde critique", "Dernière critique", "Rapport de l’agent", "Contrôle final"]),
 ]
 
 
@@ -90,7 +90,6 @@ def _details(asset: Path, queue, line: dict) -> dict:
     """Le reste, pour le seul objet affiché."""
     about, request, result, pictures, passes = card(asset), load_json(asset / "request.json"), _result(asset), media(asset), measured(asset)
     camera = load_json(asset / "views" / "cameras.json")
-    critiques = [(n, asset / "rebuild" / f"critique_{n}.md") for n in (1, 2)]
     report = asset / "rebuild" / "report.md"
     agent = about["used"].get("AGENT")
     addresses = _addresses(asset, pictures)
@@ -116,7 +115,8 @@ def _details(asset: Path, queue, line: dict) -> dict:
         },
         "views": _views(asset, queue, pictures),
         "passes": passes,
-        "critiques": [_critique(n, path) for n, path in critiques if path.is_file()],
+        "critiques": [_critique(path) for path in sorted((asset / "rebuild").glob("critique_[0-9].md"))],
+        "defects": check.defects(asset / "rebuild"),
         "report": report.read_text() if report.is_file() else None,
         "events": [{key: event[key] for key in ("time", "text", "tool", "level")} for event in queue.events if event["asset"] == asset.name],
         "settings": settings.of(asset), "used": settings.used(asset),
@@ -130,7 +130,7 @@ def _unreadable(asset: Path, project: str, error: Exception) -> dict:
         "slug": asset.name, "name": asset.name, "project": project, "folder": "", "parent": None, "group": False,
         "thumb": None, "missing": [], "media": {}, "version": 1, "auto": [False] * 4, "steps": steps,
         "run": {"id": None, "pass": 0, "front": None, "raw": None, "hero": None, "extra": False, "imageModel": None, "reference": None, "agent": None, "model": False, "exported": None, "gpu": None, "started": None, "ended": None},
-        "description": "", "references": [], "series": [], "heroes": [], "views": [], "passes": [], "critiques": [], "report": None, "events": [], "settings": None,
+        "description": "", "references": [], "series": [], "heroes": [], "views": [], "passes": [], "critiques": [], "defects": [], "report": None, "events": [], "settings": None,
     }
 
 
@@ -174,6 +174,11 @@ def _local(asset: Path) -> bool:
     return (asset / "trellis" / "local").is_dir() or not trellis.done(asset) and trellis.local(asset)
 
 
+def _raw_model(asset: Path) -> str:
+    """Le modèle du brut de cette machine, fait ou à faire."""
+    return _result(asset).get("model", "TRELLIS.2") if trellis.done(asset) else setting(asset, "RAW_MODEL")
+
+
 def _result(asset: Path) -> dict:
     raw = trellis.raw_glb(asset)
     return load_json(raw.with_name("result.json")) if raw else {}
@@ -205,10 +210,10 @@ def _steps(asset: Path, queue) -> list[dict]:
     if status == "waiting" and not question:
         status = "running"
     for number, ((name, tasks), modules) in enumerate(zip(STEPS, pipeline.steps_of(asset))):
-        tasks = tasks[:2] if card(asset).get("group") else LOCAL_TASKS if number == 1 and _local(asset) else tasks
+        tasks = tasks[:2] if card(asset).get("group") else LOCAL_TASKS[_raw_model(asset)] if number == 1 and _local(asset) else tasks
         finished = len(list(takewhile(lambda module: module.done(asset), modules)))
         step = {"name": name, "tasks": tasks, "time": "", "summary": _summary(number, asset, passes)}
-        if finished == len(modules):
+        if finished == len(modules) and number != current:  # elle a pu finir depuis `live` : la suivante serait bloquée par rien
             step |= {"status": "done", "finished": len(tasks), "badge": step["summary"]}
             if number == 1 and (seconds := _result(asset).get("duration_s")):
                 step["time"] = f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
@@ -236,8 +241,10 @@ def _finished(number: int, modules: int, asset: Path, queue, passes: int) -> int
         return modules + 1 if modules else int((asset / "views" / "cameras.tmp").is_file())
     if number == 3:
         folder = asset / "rebuild"
-        files = [(folder / name).is_file() for name in ("critique_1.md", "critique_2.md", "report.md")]
-        return len(list(takewhile(bool, [bool(passes), *files])))
+        if (folder / "report.md").is_file():  # écrit en dernier : reste le contrôle final, même s'il manque une critique
+            return len(STEPS[number][1]) - 1
+        critiques = [(folder / f"critique_{n}.md").is_file() for n in (1, 2, 3)]
+        return len(list(takewhile(bool, [bool(passes), *critiques])))
     return modules
 
 
@@ -251,7 +258,8 @@ def _summary(number: int, asset: Path, passes: int) -> str:
         faces = _result(asset).get("face_count")
         if "imported" in _result(asset):
             return "GLB importé"
-        return f"TRELLIS.2 · {faces:,} faces".replace(",", " ") if faces else "TRELLIS.2"
+        model = _result(asset).get("model", "TRELLIS.2")
+        return f"{model} · {faces:,} faces".replace(",", " ") if faces else model
     if number == 2:
         count = sum((asset / "views" / f"{view}.png").is_file() for view in pick_views.VIEWS)
         return f"{count} vue{'s' if count > 1 else ''} sur {len(pick_views.VIEWS)}"
@@ -319,7 +327,7 @@ def measured(asset: Path) -> list[dict]:
     return [{"score": m["silhouettes"]["hero"] * 100, "triangles": m["triangles"], "open": len(m["pieces_non_etanches"])} for m in measures]
 
 
-def _critique(number: int, path: Path) -> dict:
+def _critique(path: Path) -> dict:
     text = path.read_text()
     judged = re.search(r"passe (\d+)", text.partition("\n")[0])  # son titre ; None si l'agent ne l'y a pas mis
-    return {"number": number, "pass": int(judged[1]) if judged else None, "text": text}
+    return {"number": int(path.stem[-1]), "pass": int(judged[1]) if judged else None, "text": text}

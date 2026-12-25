@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import webbrowser
 from collections.abc import Callable
 from contextlib import suppress
@@ -26,7 +27,7 @@ import pipeline
 import projects
 import settings
 import storage
-from services import limits
+from services import flux, flux_library, limits
 from snapshot import live, measured, media, snapshot
 from state import card, hero_ready, load_json, origin, pending, title
 from steps import clay, pick, pick_views, rebuild, trellis
@@ -72,6 +73,41 @@ def act(name: str, content: dict) -> dict | Callable[[], dict | None]:
         _enqueue(content["assets"])
     elif name == "continue":
         queue.resume()
+    elif name == "flux":
+        return _flux(content)
+    elif name in ("fluxPause", "fluxResume"):
+        flux.control_series(content["series"], name == "fluxPause")
+    elif name == "fluxLoad":
+        if content["model"] not in config.FLUX_MODELS:
+            raise ValueError("Ce modèle n'existe pas.")
+        queue.load(content["model"])
+    elif name == "fluxUnload":
+        flux.stop(instance=content.get("instance"), series=content.get("series"))
+    elif name == "fluxIdle":
+        flux.configure(content["minutes"])
+    elif name == "fluxPrompt":
+        if not (prompt := content["prompt"].strip()):
+            raise ValueError("Il faut un prompt.")
+        return lambda: {"prompt": flux.improve(prompt)}
+    elif name == "fluxStyle":
+        return lambda: flux_library.save_style(content["title"], content["description"], content.get("update"), flux.STYLES)
+    elif name == "fluxCollection":
+        return lambda: flux_library.collection(**content)
+    elif name == "fluxHero":
+        root = _root(content)
+        filename = content["name"]
+        raw, description = flux_library.hero(filename)
+        image = pick.read_import(raw)
+        [asset] = projects.create_assets(root, [{"name": content["title"]}], settings.latest())
+        _keep_import(asset, image, filename, description)
+        projects.select(content["project"], asset.name)
+        return {"project": content["project"], "asset": asset.name}
+    elif name in ("fluxUpscale", "fluxAnalyse"):
+        return lambda: flux_library.explore(content["name"], name == "fluxUpscale")
+    elif name == "fluxImages":
+        return lambda: flux_library.change(content["names"], content["action"])
+    elif name == "fluxFavorite":
+        flux.favorite(content["name"], content["favorite"])
     elif name in ASSET_ACTIONS:
         asset = projects.find(content["asset"], projects.TRASH if name == "untrash" else "objets")
         # La page montrait peut-être un état dépassé, ou un autre projet.
@@ -83,6 +119,32 @@ def act(name: str, content: dict) -> dict | Callable[[], dict | None]:
     else:
         raise ValueError("Ordre inconnu.")
     return {}
+
+
+def _flux(content: dict) -> Callable[[], dict] | dict:
+    """Une série explicite, ou une image pour les clients sans limite de série."""
+    prompt, style, diversity = content["prompt"].strip(), content["style"], content["diversity"]
+    qwen = content.get("qwen", False)
+    if type(qwen) is not bool:
+        raise ValueError("Option Qwen invalide.")
+    seed = content.get("seed")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**31):
+        raise ValueError("Seed attendue entre 0 et 2147483647.")
+    styles = flux.STYLES | flux_library.styles()
+    if not prompt or style not in styles or type(diversity) is not int or diversity not in range(101):
+        raise ValueError("Il faut un prompt, un style de la liste et une diversité de 0 à 100.")
+    reference = projects.image_from(content["reference"])[1] if content.get("reference") else None
+    replay = flux_library.recipe(content["replay"], reference) if content.get("replay") else None
+    parent = replay.get("parent") if replay else None
+    if reference and not replay:
+        parent = flux_library.parent(content["reference"]["name"], reference)
+    settings = dict(prompt=prompt, style=style, diversity=diversity, reference=reference, seed=seed,
+                    description=styles[style], replay=replay, qwen=qwen, parent=parent)
+    if "limit" in content:
+        flux.start_series(content["instance"], content["limit"], settings)
+        return {}
+    number = flux.reserve(content.get("instance"))
+    return lambda: flux.draw(number, **settings)
 
 
 def _root(content: dict) -> Path:
@@ -334,6 +396,10 @@ def _import_hero(asset: Path, content: dict) -> None:
     name, data, _ = projects.image_from(content["file"])
     image, description = pick.read_import(data), content["description"].strip()
     _forget_hero(asset)
+    _keep_import(asset, image, name, description)
+
+
+def _keep_import(asset: Path, image: Image.Image, name: str, description: str) -> None:
     pick.keep(asset, pick.add_import(asset, image, name, description))
     _take_request(asset)
     _imported(asset)
@@ -434,6 +500,8 @@ def picture(path: Path, _time: int) -> bytes:
 
 
 class Handler(SimpleHTTPRequestHandler):
+    file = False  # vrai pour un fichier de l'interface ; un Handler ne sert qu'une demande
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=config.ROOT / "interface", **kwargs)
 
@@ -445,7 +513,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if parts == ["data"]:
                 query = parse_qs(url.query)
-                self._json(snapshot(query.get("project", [""])[0], query.get("asset", [""])[0], queue))
+                self._json(snapshot(query.get("project", [""])[0], query.get("asset", [""])[0], queue) | {"flux": flux.status()})
             elif parts == ["limits"]:
                 label = parse_qs(url.query)["agent"][0]
                 self._json(limits.read({name: key for key, name in settings.AGENTS.items()}[label]))
@@ -455,6 +523,22 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(storage.sizes(projects.roots()[parse_qs(url.query)["project"][0]]))
             elif parts == ["drive"]:
                 self._json(storage.remote(parse_qs(url.query)["project"][0], _busy()))
+            elif parts == ["favorites"]:
+                self._json(flux.favorites())
+            elif parts == ["feed-styles"]:
+                self._json({"builtins": flux.STYLES, "styles": flux_library.styles()})
+            elif parts == ["feed-collections"]:
+                self._json(flux_library.collections())
+            elif parts == ["feed"]:
+                query = parse_qs(url.query)
+                self._json(flux.gallery("trash" in query, "details" in query, query.get("after", [""])[0]))
+            elif parts[0] == "feed-reference" and len(parts) == 2:
+                path = flux_library.reference(parts[1])
+                with Image.open(path) as image:
+                    mime = Image.MIME[image.format]
+                self._send(200, mime, path.read_bytes(), "no-store")
+            elif parts[0] == "feed" and len(parts) == 2:
+                self._send(200, "image/webp", flux.find(parts[1], "trash" in parse_qs(url.query)).read_bytes(), "max-age=31536000, immutable")
             elif parts[0] == "files" and len(parts) == 3:
                 asset = projects.find(parts[1])
                 archive = next((path for path in history.archives(asset) if path.name == parts[2]), None) if parts[2].startswith("reprise_") else None
@@ -466,6 +550,7 @@ class Handler(SimpleHTTPRequestHandler):
                 models |= {str(int(path.name)): path / "model.glb" for path in check.passes(asset)}
                 self._file(models[parts[2] if len(parts) == 3 else ""])
             else:
+                self.file = True
                 super().do_GET()
         except (KeyError, ValueError, FileNotFoundError):
             self.send_error(404)
@@ -482,6 +567,18 @@ class Handler(SimpleHTTPRequestHandler):
         content = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)))
         name = self.path.removeprefix("/send/")
         try:
+            if name == "fluxZip":
+                with tempfile.TemporaryFile() as output:
+                    flux_library.archive(content["names"], content.get("trash") is True, output)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", 'attachment; filename="flux.zip"')
+                    self.send_header("Content-Length", str(output.tell()))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    output.seek(0)
+                    shutil.copyfileobj(output, self.wfile)
+                return
             with queue.lock:
                 answer = act(name, content)
                 job = queue.jobs.get(content.get("asset"))
@@ -492,6 +589,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(answer)
         except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError) as error:
             self._json({"error": str(error) if isinstance(error, (ValueError, OSError, RuntimeError)) else "Demande incomplète."}, 400)
+
+    def end_headers(self):
+        if self.file:  # un fichier de l'interface : sans ça, le navigateur mélange d'anciens et de nouveaux, et la page reste vide
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def _local(self) -> bool:
         """Refuse une page extérieure qui aurait fait pointer son nom de domaine sur cette machine."""
@@ -555,6 +657,7 @@ def serve() -> None:
             with suppress(OSError):  # le terminal n'existe peut-être plus
                 print("Arrêt des calculs en cours, le GPU est rendu s'il y en a un...", flush=True)
         queue.close()
+        flux.stop()
         if config.GPU_FILE.is_file():
             with suppress(OSError):
                 print(f"{jobs.GPU_UNSURE} Adresse : https://colab.research.google.com/", flush=True)

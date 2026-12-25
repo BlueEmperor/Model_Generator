@@ -1,18 +1,12 @@
 # Verdict sur les recherches d'optimisation
 
-Bilan du 2026-12-23 : avis sur trois recherches (Claude, Astra, Gemini), complétées par une mesure sur deux objets et par la lecture des sources. But : de meilleurs modèles d'abord, plus de vitesse ensuite. **Rien ici n'est commencé, et aucun nouveau modèle n'a été lancé.**
+Bilan du 2026-12-23, complété le 24 par l'essai de Pixal3D : avis sur trois recherches (Claude, Astra, Gemini), complétées par une mesure sur deux objets et par la lecture des sources. But : de meilleurs modèles d'abord, plus de vitesse ensuite. **De tout cela, seul Pixal3D est fait : on le choisit à l'étape 2.**
 
-**En bref : essayer d'abord Pixal3D sur cette machine, à la place de TRELLIS.2. Ensuite, faire travailler l'agent pièce par pièce, avec des mesures toutes prêtes.** La plupart des autres modèles peuvent attendre ou être écartés.
+**En bref : TRELLIS.2 est plus propre, Pixal3D plus fidèle au dessin ; reste à voir lequel donne la meilleure livraison. Ensuite, faire travailler l'agent pièce par pièce, avec des mesures toutes prêtes.** La plupart des autres modèles peuvent attendre ou être écartés.
 
 ## Ce qu'il faut faire, dans l'ordre
 
-1. **Comparer Pixal3D et TRELLIS.2** sur le robot et le vaisseau. L'adopter si le décalage intérieur (voir plus bas) baisse nettement, sans abîmer le dos ni la profondeur.
-2. **Outiller l'agent** : caméra du héros calculée par script, coupes, cotes, « quelle pièce sous ce pixel ». Ajouter à `check.py` le décalage intérieur, les pièces flottantes et les normales inversées.
-3. **Changer sa méthode** : les masses d'abord, puis un ensemble à la fois, avec gros plans. Chaque défaut reste ouvert jusqu'à vérification. Un module répété n'est construit qu'une fois. La dernière critique porte sur la version livrée.
-4. **Projeter le héros sur le brut** avant de demander les vues à Flow, qui ne complète alors que ce que le héros ne montre pas.
-5. **Tester GeoSAM2 et le réglage automatique des cotes**, seulement si des écarts restent.
-
-Les étapes 2 et 3 valent même si Pixal3D déçoit.
+Voir [`plan_implementation.md`](plan_implementation.md), qui remplace l'ordre donné ici au départ.
 
 ## Ce que montrent nos deux objets
 
@@ -44,12 +38,9 @@ Décalage médian des détails **à l'intérieur** du contour, par rapport au h�
 
 | Idée | Pourquoi |
 |---|---|
-| Pixal3D pour le brut | Vise exactement le défaut mesuré. À essayer en premier |
+| Pixal3D pour le brut | Corrige nettement le défaut mesuré, essai fait |
 | Caméra du héros par script | Au moins aussi bien que l'agent, en quelques secondes |
 | Outils de mesure pour l'agent | Il les réécrit à chaque objet. Des outils qu'il interroge aident plus qu'une fiche figée ([3DHarnessBench](https://arxiv.org/abs/2609.06535)) |
-| Brut allégé à 20 % des faces | Silhouette conservée à 0,998 (mesure d'Astra) |
-| Décalage intérieur dans `check.py` | Il ne compare que les contours. RoMa v2 est inutile pour commencer |
-| Pièces flottantes, normales inversées | Contrôle simple, et les pièces détachées sont un défaut courant ([3DCodeBench](https://arxiv.org/abs/2606.01057)). Pas les intersections : les consignes demandent des chevauchements |
 | Signaler une passe qui dégrade | Prévenir et garder la meilleure, sans refuser d'office : le brut de référence est lui-même imparfait |
 | Pièces nommées et leurs attaches, avant de modéliser | [Procedura](https://arxiv.org/abs/2608.26238) valide chaque pièce avant d'ajouter la suivante |
 
@@ -82,13 +73,31 @@ Décalage médian des détails **à l'intérieur** du contour, par rapport au h�
 | CMA-ES sur tous les paramètres à la fois | Un contrôle complet prend environ 15 s : trop lent pour cette boucle |
 | Pile de plusieurs modèles sur Colab | Complexe, et le brut se calcule maintenant ici |
 | Nouveau détourage, tri automatique des idées, TripoSR | Gain négligeable |
+| Brut allégé, décalage intérieur dans `check.py` | Essayés le 2026-12-24 : l'un est inutile, l'autre trop lent et peu fiable (voir le plan) |
+
+## Pixal3D : l'essai
+
+Même héros, pleine résolution. Le brut TRELLIS.2 est celui de Colab. Décalages mesurés comme plus haut, avec la fenêtre moyenne ; la symétrie est l'écart médian entre l'objet et son reflet.
+
+| | Silhouette du héros | Décalage intérieur | Après recalage de la caméra | Points sûrs | Symétrie |
+|---|---|---|---|---|---|
+| Robot, TRELLIS.2 | 0,950 | 16,0 | 12,4 | 28 % | 0,54 % |
+| Robot, Pixal3D à 15° | 0,958 | **8,0** | **4,8** | 59 % | 0,67 % |
+| Vaisseau, TRELLIS.2 | 0,954 | 24,3 | 14,8 | 14 % | 0,38 % |
+| Vaisseau, Pixal3D à 35° | 0,982 | **8,0** | **5,8** | 24 % | 0,45 % |
+
+- **Les détails tombent bien mieux à leur place** : décalage divisé par 2 sur le robot, par 3 sur le vaisseau.
+- **L'angle de vue décide des autres côtés.** En basse résolution, le robot à 49° (valeur par défaut) sort tordu, pieds abîmés et symétrie à 1,01 % ; à 15° il est droit. Pourtant, vu du héros, les deux se valent : **le héros seul ne révèle pas un mauvais angle**, la symétrie oui.
+- **Il sort un peu penché** (1,5° sur le robot, 2,2° sur le vaisseau, contre 0,1° pour TRELLIS.2) : le redressement par script ramène cela sous 0,5°.
+- **Les côtés cachés sont inventés, comme avec TRELLIS.2** : le vaisseau a 6 tuyères au lieu de 4, le dos du robot est différent.
+- **Bords un peu râpeux** sur le vaisseau. TRELLIS.2 calculé ici en a aussi : cela ne vient pas seulement de Pixal3D.
+
+**Limites.** Deux objets et un seul tirage chacun. L'angle venait de la caméra réglée par l'agent ; avec celui du script, mêmes décalages (8,0 sur les deux objets). Une partie du gain avant recalage vient de ce que Pixal3D connaît sa caméra. L'effet sur le modèle livré n'est pas mesuré. Outils et résultats : `~/.local/share/trellis.cpp/essai_pixal3d/mesures/`.
 
 ## Pixal3D : ce qu'il faut savoir
 
-- **Presque prêt ici.** Le `trellis-cli` 0.8.1 installé accepte déjà `--model pixal3d --fov`. Il ne manque que les poids.
-- **Poids.** [Version compressée q8](https://huggingface.co/raven38/pixal3d-sv-q8_0-v1), environ 4,2 Go, presque la taille des poids actuels : elle devrait tenir dans 8 Go. La [version f16](https://huggingface.co/vegax87/Pixal3D), environ 7,9 Go, risque de ne pas tenir.
+- **Il tourne ici**, avec le `trellis-cli` 0.8.1 installé et la [version compressée q8](https://huggingface.co/raven38/pixal3d-sv-q8_0-v1) (4,2 Go). En pleine résolution (1024) : 4 à 7 min, pic de 6,3 Go de mémoire vidéo. Ne rien lancer d'autre sur la carte : un essai a échoué par manque de mémoire, sans doute à cause de rendus Blender simultanés.
 - **L'objet sort [dans le repère de la caméra](https://arxiv.org/abs/2605.10922).** Avantage : la caméra du héros est connue, à l'angle de vue près. Inconvénient : l'objet sort de travers. Il faut le redresser avant les vues et les grilles, par exemple en l'alignant sur un brut TRELLIS.2. Aucune des trois recherches ne le signale.
-- **Sensible** à l'angle de vue donné (la forme s'aplatit ou s'épaissit) et aux bords du détourage.
 - **Point faible à surveiller** : le dos et la profondeur. L'ancienne liste `ameliorations.md` (dans git) citait un essai indépendant : silhouette du héros à 97,0 contre 79,6 pour TRELLIS.2, mais erreur de profondeur de 1,31 à 3,65 contre 0,97 à 1,87. Chiffres non revérifiés.
 - **Licence** : MIT, sans limite de territoire. La fiche officielle porte une mention excluant l'UE, inactive aujourd'hui. À garder en tête avant un usage commercial.
 - **Plusieurs vues** : [pixal3d.cpp](https://github.com/raven38/pixal3d.cpp), dérivé de trellis.cpp, accepte quatre vues avec leurs caméras. Nos vues d'argile sont orthographiques : il faudrait les refaire en perspective.
@@ -101,6 +110,6 @@ Décalage médian des détails **à l'intérieur** du contour, par rapport au h�
 
 ## Reste à vérifier
 
-- La mémoire nécessaire à Pixal3D sur cette carte, et la compatibilité des poids compressés avec le `trellis-cli` installé.
-- Les durées et la qualité annoncées par les auteurs des modèles : aucune n'a été reproduite ici.
+- L'effet de Pixal3D sur le modèle livré : refaire une reconstruction complète du robot avec ce brut (consomme les quotas de l'agent et de Flow).
+- Les durées et la qualité annoncées par les auteurs des modèles : aucune n'a été reproduite ici, sauf pour Pixal3D.
 - Les plans d'implémentation des trois recherches et leur comparatif n'ont pas été lus, exprès, pour ne pas biaiser cet avis.

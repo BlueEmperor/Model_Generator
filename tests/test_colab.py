@@ -53,7 +53,7 @@ from pathlib import Path
 import config, link
 from services import colab
 config.COLAB_CLI = [sys.executable, {cli!r}]
-colab.DRIVE_MAX_WAIT_S = 3
+colab.DRIVE_MAX_WAIT_S = 1
 config.GPU_RETRY_S = {pause}
 config.GPU_FILE = Path({cli!r}).with_name("gpu_loue")
 link.channel = Connection(int(sys.argv[1]))

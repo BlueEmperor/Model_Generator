@@ -28,10 +28,14 @@ IMAGE_MODEL = IMAGE_MODELS[0]
 PROPOSALS = 4  # images par objet, par défaut
 CUTOUT_MODEL = "birefnet-general-lite"  # la version complète dépasse les 8 Go de la carte graphique
 
-# --- Étape 2 : brut 3D (TRELLIS.2, sur cette machine ou sur Colab) ---
+# --- Étape 2 : brut 3D (TRELLIS.2 ou Pixal3D sur cette machine, TRELLIS.2 sur Colab) ---
 TRELLIS_ON = "local"  # "local" : la carte de cette machine, forme seule ; "colab" : un GPU loué, avec la texture
+RAW_MODELS = ["TRELLIS.2", "Pixal3D"]  # sur cette machine : le plus propre, ou le plus fidèle au dessin
+RAW_MODEL = RAW_MODELS[0]
 TRELLIS_CLI = Path.home() / ".local" / "share" / "trellis.cpp" / "v0.8.1" / "trellis-cli"  # l'installer : notes/fonctionnement.md
 TRELLIS_WEIGHTS = TRELLIS_CLI.parent.parent / "poids"
+PIXAL3D_WEIGHTS = TRELLIS_CLI.parent.parent / "poids_pixal3d"
+PIXAL3D_ANGLE_RES = "512"  # celle du TRELLIS.2 rapide qui sert à trouver l'angle de vue du dessin
 TRELLIS_SEED = 42  # celle du notebook
 TRELLIS_GRID = 512  # finesse du brut local : le programme en sort jusqu'à 20 millions de faces, il en reste 2 à 4 millions
 COLAB_CLI = ["uvx", "--from", "google-colab-cli==0.8.1", "colab"]
@@ -100,6 +104,21 @@ CODEX_LOGIN = Path.home() / ".codex" / "auth.json"
 AGY_LOGIN = Path.home() / ".local" / "share" / "model_generator" / "agy"  # connexion dédiée, voir notes/decisions.md
 AGY_LOGIN_FILES = ["antigravity-unified-session", "antigravity-cli/antigravity-oauth-token-unified"]  # sans le reste du dossier : agy y garderait l'historique des objets précédents
 CLAUDE_LOGIN = Path.home() / ".claude" / ".credentials.json"
+
+# --- Le flux d'images (Qwen traduit les prompts, le modèle choisi les dessine, sur cette machine) ---
+FLUX_DIR = Path.home() / ".local" / "share" / "flux-images"  # l'installer : notes/fonctionnement.md
+FLUX_TRANSLATOR = "Qwen3-4B-Q4_K_M.gguf"  # sur le processeur, 4,4 Go de mémoire vive ; un 0.8B comprend mal un thème en français
+# files, options : pour sd-server. draw : les réglages d'une image. vram : mémoire libre à exiger avant de charger, en Mo. hint : montré dans la liste (temps mesurés le 2026-12-23).
+_TAESDXL = {"--taesd": "taesdxl.safetensors"}  # un décodeur dix fois plus rapide que celui de SDXL
+_TURBO = {"steps": 1, "sampler_name": "euler_a"}
+FLUX_MODELS = {
+    "SDXL Lightning": {"reference": "init_images", "files": {"-m": "sdxl_lightning_4step.safetensors"} | _TAESDXL, "options": ["--type", "q8_0"], "size": 1024, "draw": {"steps": 4, "sampler_name": "euler", "scheduler": "sgm_uniform"}, "vram": 5500, "hint": "5,4 s · le plus détaillé"},
+    "SDXL-Turbo": {"reference": "init_images", "files": {"-m": "sd_xl_turbo_1.0_fp16.safetensors"} | _TAESDXL, "options": ["--type", "q8_0"], "size": 512, "draw": _TURBO, "vram": 5500, "hint": "0,6 s · le plus rapide"},
+    "SD-Turbo": {"reference": "init_images", "files": {"-m": "sd_turbo.safetensors"}, "options": [], "size": 512, "draw": _TURBO, "vram": 5000, "hint": "0,8 s · brouillon"},
+    "FLUX.2 klein 4B": {"reference": "extra_images", "files": {"--diffusion-model": "flux-2-klein-4b-Q4_K_M.gguf", "--llm": "Qwen3-4B-Q4_K_M.gguf", "--vae": "flux2_vae.safetensors"}, "options": ["--diffusion-fa"], "size": 512, "draw": {"steps": 4, "sampler_name": "euler"}, "vram": 6300, "hint": "5,3 s · le plus fidèle au prompt"},
+}
+FLUX_MAX_WAIT_S = 120  # chargement, ou une image
+FLUX_KEEP = 500  # images gardées sur le disque, sans compter les favoris
 
 # --- Écrit par settings.py : réglages de la machine et dernières valeurs utilisées, ils remplacent les valeurs ci-dessus ---
 SETTINGS_FILE = DATA / "reglages.json"

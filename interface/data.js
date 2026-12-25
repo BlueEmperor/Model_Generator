@@ -122,10 +122,10 @@ const EXAMPLE = {
     {
       name: 'Reconstruction',
       status: 'running',
-      finished: 4,
+      finished: 5,
       time: '',
       summary: 'Passe 007',
-      tasks: ['Première passe', 'Première critique', 'Seconde critique', 'Rapport de l’agent', 'Contrôle final'],
+      tasks: ['Première passe', 'Première critique', 'Seconde critique', 'Dernière critique', 'Rapport de l’agent', 'Contrôle final'],
     },
   ],
   // Les numéros peuvent se suivre avec des trous : Flow oublie parfois une image.
@@ -163,11 +163,21 @@ const EXAMPLE = {
   critiques: [
     { number: 1, pass: 3, text: 'La posture et la flexion des jambes sont fidèles. Dégager l’espace sous les tambours, creuser le viseur et séparer les doigts.' },
     { number: 2, pass: 5, text: 'Les supports ont été allégés. Rétablir les axes des talons, corriger la pointe sous la mâchoire et resserrer le pied éloigné.' },
+    { number: 3, pass: 7, text: 'Les talons et la mâchoire sont justes. Il reste à affiner le pied éloigné et les rivets du torse.' },
+  ],
+  // La liste suivie dans rebuild/defauts.md, vide si l'agent n'en tient pas. `priority` : 1 change l'identité de l'objet. `zone` : l'endroit du héros ou d'une vue.
+  defects: [
+    { number: 1, priority: 1, zone: 'hero 420,610,560,760', expected: 'Espace dégagé sous les tambours', state: 'corrigé', open: false },
+    { number: 2, priority: 1, zone: 'hero 480,120,600,210', expected: 'Viseur creux, en retrait du casque', state: 'corrigé', open: false },
+    { number: 3, priority: 2, zone: 'hero 700,820,860,960', expected: 'Pied éloigné resserré, dans l’axe du talon', state: 'à vérifier', open: true },
+    { number: 4, priority: 2, zone: 'left 40,60,200,220', expected: 'Six rivets par plaque', state: 'écarté : inventé par Flow, absent du héros', open: false },
+    { number: 5, priority: 3, zone: 'hero 450,300,620,420', expected: 'Rivets du torse plus petits', state: 'à corriger', open: true },
   ],
   report: 'Les 814 pièces sont étanches. Les écarts restants concernent les contours des bras et des pieds.',
   // Du plus récent au plus ancien. `level` : 'warning' ou 'error'.
   events: [
     { time: '14:36:51', text: 'Vérification du GLB', tool: 'Blender' },
+    { time: '14:36:45', text: 'Dernière critique reçue', tool: 'Reconstruction' },
     { time: '14:36:34', text: 'Passe 007 enregistrée', tool: 'Reconstruction' },
     { time: '14:35:12', text: '814 pièces étanches', tool: 'Blender' },
     { time: '14:32:48', text: 'Seconde critique reçue', tool: 'Reconstruction' },
@@ -188,6 +198,7 @@ const EXAMPLE = {
     count: 8,
     cut: 'birefnet-general-lite',
     where: 'colab', // ou local : cette machine, sans gpu, texture ni faces
+    raw: 'TRELLIS.2', // ou Pixal3D, seulement sur cette machine
     gpu: 'L4 → A100',
     texture: '4096',
     faces: 1000000,

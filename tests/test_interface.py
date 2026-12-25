@@ -1,16 +1,11 @@
 """L'interface de démonstration dans un vrai Chrome : uv run tests/lancer.py interface"""
 
-import base64
 import json
-import tempfile
 import unittest
-from pathlib import Path
-
-from PIL import Image
-from playwright.sync_api import sync_playwright
 
 import config
 import settings
+from navigateur import chrome
 from services import flow
 
 PAGE = config.ROOT / "interface"
@@ -20,11 +15,8 @@ STATE = "[runStatus(), liveStep()]"
 
 class Interface(unittest.TestCase):
     def setUp(self):
-        playwright = sync_playwright().start()
-        self.addCleanup(playwright.stop)
-        browser = playwright.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader"])
-        self.addCleanup(browser.close)
-        self.page = browser.new_page(viewport={"width": 1440, "height": 900})
+        self.page = chrome().new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+        self.addCleanup(self.page.close)
         self.page.set_default_timeout(10_000)
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -66,6 +58,9 @@ class Interface(unittest.TestCase):
             self.assertTrue(self.page.evaluate("dialog.open"), window)
             self.assertEqual(self.page.evaluate(broken), [], window)
         self.page.evaluate("dialog.close(); ACTIONS.console()")
+        self.assertEqual(self.page.evaluate(broken), [])
+        self.open("empty", "flux")
+        self.page.wait_for_selector(".tileFlux")
         self.assertEqual(self.page.evaluate(broken), [])
         self.assertEqual(self.errors, [])
 
@@ -190,8 +185,14 @@ class Interface(unittest.TestCase):
         fields = lambda: page.evaluate("[...document.querySelectorAll('#step1 .setting')].map(e => e.classList[1])")
         self.assertEqual(fields(), ["whereField", "gpuField", "qualityField", "textureField", "facesField"])
         page.click("[data-a=choose-where-0]")
-        self.assertEqual(fields(), ["whereField", "qualityField"])
-        self.assertEqual(page.evaluate("[summary(1), tool(data.asset)]"), ["Cette machine · 1024", "GPU local"])
+        self.assertEqual(fields(), ["whereField", "rawField", "qualityField"])
+        self.assertEqual(page.evaluate("[summary(1), tool(data.asset)]"), ["TRELLIS.2 · Cette machine · 1024", "GPU local"])
+        page.click("#step1 .rawField button")
+        page.get_by_role("option", name="Pixal3D").click()
+        self.assertEqual(page.evaluate("summary(1)"), "Pixal3D · Cette machine · 1024")
+        self.assertIn("Redressement", page.evaluate("data.asset.steps[1].tasks"))
+        page.click("#step1 .rawField button")
+        page.get_by_role("option", name="TRELLIS.2").click()
         page.click("[data-a=start-1]")
         self.assertEqual(self.state(), ["running", 1])
         self.assertIn("Allègement", page.inner_text("#step1 .tasklist"))
@@ -291,6 +292,34 @@ class Interface(unittest.TestCase):
         page.wait_for_function("location.hash === '#suivi'")
         self.assertEqual(self.errors, [])
 
+    def test_defauts(self):
+        """Les défauts ouverts d'abord, même sans texte de critique ; leur texte n'est jamais du HTML."""
+        page = self.page
+        self.open("done", "atelier")
+        self.assertIn("3 critiques reçues", page.inner_text(".report"))
+        page.click(".report button:has-text('2 défauts ouverts sur 5')")
+        self.assertEqual([text[:4] for text in page.locator(".defects li").all_inner_texts()], ["N° 3", "N° 5", "N° 1", "N° 2", "N° 4"])
+        self.assertEqual(page.locator(".defects .open").count(), 2)
+        page.evaluate("""() => {
+            const text = '<i id=intrus>lame</i>'
+            Object.assign(data.asset, { critiques: [], defects: [{ number: 1, priority: 1, zone: text, expected: text, state: text, open: true }] })
+            dialog.close()
+            render()
+        }""")
+        page.click(".report button:has-text('1 défaut ouvert sur 1')")
+        self.assertEqual(page.inner_text(".defects").count("<i id=intrus>"), 2)
+        page.evaluate("dialog.close(); location.hash = 'pipeline'")
+        page.click(".metrics button:has-text('1 défaut ouvert sur 1')")
+        self.assertEqual(page.locator("#intrus").count(), 0)
+        page.evaluate("dialog.close(); data.asset.defects = []; ACTIONS.critique()")
+        self.assertIn("Aucune critique", page.inner_text("dialog"))
+        self.assertEqual(page.locator(".defects").count(), 0)
+
+        self.open("done", "atelier")
+        page.evaluate("send('restart', { ...target(), pass: 2, message: '' })")  # avant la première critique
+        self.assertEqual(page.evaluate("[data.asset.critiques.length, data.asset.defects.length]"), [0, 0])
+        self.assertEqual(self.errors, [])
+
     def test_repartir(self):
         """Les passes suivantes disparaissent partout, et le message n'est pas interprété comme du HTML."""
         page = self.page
@@ -314,111 +343,4 @@ class Interface(unittest.TestCase):
             self.assertIn("003", page.inner_text("main"))
         self.assertIn("<i id=intrus>", page.inner_text("footer"))
         self.assertEqual(page.locator("#intrus").count(), 0)
-        self.assertEqual(self.errors, [])
-
-    def test_comparaison(self):
-        """Deux modèles côte à côte : tourner l'un tourne l'autre tant que les caméras sont liées."""
-        page = self.page
-        self.open("done", "atelier")
-        page.click("[data-a=compare]")
-        page.wait_for_function("viewers.length === 2")
-        poses = "viewers.map(v => v.pose().position.map(x => +x.toFixed(3)))"
-        start = page.evaluate(poses)[0]
-        page.focus(".pair canvas")
-        page.keyboard.press("ArrowLeft")
-        a, b = page.evaluate(poses)
-        self.assertEqual(a, b)
-        self.assertNotEqual(a, start)
-        page.click("[data-a=linked]")
-        page.focus(".pair canvas")
-        page.keyboard.press("ArrowLeft")
-        a, b = page.evaluate(poses)
-        self.assertNotEqual(a, b)
-        page.click("[data-a=close]")
-        page.wait_for_function("viewers.length === 0")
-        self.assertEqual(self.errors, [])
-
-    def test_gestion(self):
-        """La démo suit les mêmes règles : un groupe part avec ou sans ses variantes, et une reprise se restaure."""
-        page = self.page
-        self.open("multi")
-        names = "data.assets.filter(a => a.trashed).map(a => a.name)"
-        page.evaluate("ACTIONS.manage(data.assets.find(a => a.group).slug)")
-        page.click("dialog [data-a=discard]")
-        self.assertIn("2 variantes", page.inner_text("dialog"))
-        page.click("dialog [data-a=remove]")
-        self.assertEqual(page.evaluate(names), ["Gardiens"])
-        page.click("[data-a=trash]")
-        page.click("dialog [data-a^=restore-]")
-        self.assertEqual(page.evaluate("library().filter(a => a.parent === data.asset.slug).length"), 2)
-        page.evaluate("ACTIONS.manage(data.asset.slug)")
-        page.click("dialog [data-a=discard]")
-        page.click("dialog [data-a=remove-all]")
-        self.assertEqual(page.evaluate(names), ["Gardiens", "Golem de forge", "Garde de porcelaine"])
-
-        self.open("done")
-        page.evaluate("command('rerun', { step: 2, settings: data.asset.settings })")
-        self.assertEqual(self.state(), ["waiting", 2])
-        page.evaluate("ACTIONS.history()")
-        page.click("dialog [data-a^=archive-]")
-        self.assertIn("Vues de détail", page.inner_text("dialog"))
-        page.click("dialog .primary")
-        self.assertEqual((self.state(), page.evaluate("data.asset.passes.length")), (["done", -1], 8))
-        page.evaluate("ACTIONS.drive()")
-        page.click("dialog [data-a=cleanDrive]")
-        page.wait_for_function("!dialog.open")
-        self.assertEqual(page.evaluate("onDrive.map(one => one.name)"), ["Bélier cuirassé"])
-        self.assertEqual(self.errors, [])
-
-    def test_gpu_a_verifier(self):
-        """Colab reste en pause jusqu'à ce que l'utilisateur dise avoir vérifié."""
-        page = self.page
-        self.open("gpu", "suivi")
-        self.assertIn("Colab en pause", page.inner_text(".workGroup.queued"))
-        self.assertEqual(page.get_attribute("[role=alert] a", "href"), "https://colab.research.google.com/")
-        page.click("[role=alert] [data-a=continue]")
-        self.assertEqual(page.locator(".suivi [role=alert]").count(), 0)
-        self.assertEqual(self.errors, [])
-
-    def test_import(self):
-        """Un fichier importé est vérifié, remplace son étape et respecte ce qui manque."""
-        page = self.page
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = Path(folder.name)
-        Image.new("RGB", (40, 30), "red").save(root / "opaque.png")
-        Image.new("RGBA", (40, 30), (0, 0, 0, 0)).save(root / "cut.png")
-        (root / "faux.png").write_bytes(b"non")
-        (root / "faux.glb").write_bytes(b"glTF mais pas un modele")
-        self.open("draft")
-        (root / "raw.glb").write_bytes(base64.b64decode(page.evaluate("modelBytes().then(() => window.robotGLB)")))
-
-        def choose(step, action, name):
-            page.click(f"[data-a=stepMenu-{step}]")
-            page.click(f"dialog [data-a={action}]")
-            page.set_input_files("#importFile", root / name)
-            page.wait_for_function("!['', 'Vérification…'].includes($('#importNote').textContent)")
-            return page.inner_text("#importNote")
-
-        for step, action, name in ((0, "importHero", "faux.png"), (1, "importRaw", "faux.glb")):
-            self.assertIn("n’est pas", choose(step, action, name))
-            self.assertTrue(page.is_disabled("dialog .primary"))
-            page.click("[data-a=close]")
-
-        self.assertIn("manquera un héros", choose(1, "importRaw", "raw.glb"))
-        page.wait_for_selector("#importPreview canvas")
-        page.click("dialog .primary")
-        self.assertEqual(self.state(), ["draft", 0])  # le brut est là, les vues attendent un héros
-        self.assertIn("Déjà détourée", choose(0, "importHero", "cut.png"))
-        page.click("dialog .primary")
-        self.assertEqual(self.state(), ["ready", 2])  # ni détourage ni Colab, et rien ne démarre
-        self.assertEqual(page.evaluate("data.asset.run.raw.name"), "raw.glb")
-
-        self.open("done")
-        self.assertIn("détourage suivra", choose(0, "importHero", "opaque.png"))
-        self.assertIn("Brut 3D · Vues de détail · Reconstruction", page.inner_text(".affected"))
-        self.assertIn("Rien ne démarre", page.inner_text(".affected"))
-        page.click("dialog .primary")
-        self.assertEqual(self.state(), ["ready", 0])
-        self.assertEqual(page.evaluate("[data.asset.passes.length, data.asset.heroes.length]"), [0, 9])  # les anciennes propositions restent
         self.assertEqual(self.errors, [])

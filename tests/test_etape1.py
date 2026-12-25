@@ -11,8 +11,6 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import rembg
-from onnxruntime.capi.onnxruntime_pybind11_state import Fail
 from PIL import Image
 
 import config
@@ -25,7 +23,7 @@ from services import flow
 from state import card
 from steps import cutout, heroes, ideas, pick
 
-REAL_OPEN_PAGE = flow.open_page  # remplacée dans tous les tests
+REAL_OPEN_PAGE, PRINT = flow.open_page, print  # remplacés dans tous les tests
 
 
 def fake_ask(subject, count, already_proposed):
@@ -173,6 +171,10 @@ class Etape1(unittest.TestCase):
 
     def test_carte_occupee(self):
         """La carte graphique manque de mémoire : le détourage se fait sur le processeur."""
+        with patch("builtins.print", PRINT):  # numba, qu'il charge, refuse un faux print
+            import rembg  # une seconde : seulement ici, pas dans chaque processus de tests
+        from onnxruntime.capi.onnxruntime_pybind11_state import Fail
+
         [asset] = projects.create_assets(self.project, [{"name": "coffre"}], {})
         Image.new("RGB", (8, 8), "red").save(asset / "hero.png")
         used = []

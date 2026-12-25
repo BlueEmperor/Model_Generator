@@ -15,12 +15,13 @@ import config
 import pipeline
 import projects
 import settings
-from services import colab
+from services import colab, flux
 from state import card, title
 
 PIPELINE = [sys.executable, "-m", "pipeline"]
 STOP_MAX_WAIT_S = 480  # une dizaine de secondes d'habitude, mais Google peut en mettre 300 à répondre, puis il faut rendre le GPU
 GPU = "Colab"  # l'outil qui loue un GPU
+LOCAL_GPU = "GPU local"  # celui qui se sert de la carte de cette machine
 GPU_UNSURE = "Google ne confirme pas que le GPU Colab est rendu : il tourne peut-être encore. Aucun autre ne sera demandé avant ta vérification, sur Colab, dans « Gérer les sessions »."
 
 
@@ -176,6 +177,12 @@ class Queue:
     def question(self, asset: Path) -> dict | None:
         return job.question if (job := self.running(asset.name)) else card(asset).get("question")
 
+    def load(self, model: str) -> None:
+        """Charge un modèle du flux, sauf si un objet calcule sur la carte. Sous `lock`."""
+        if self._users(LOCAL_GPU):
+            raise ValueError(flux.BUSY)
+        flux.load(model)
+
     def _held(self, asset: Path) -> bool:
         try:
             return self.held is not None and pipeline.tool(asset) == self.held
@@ -271,6 +278,8 @@ class Queue:
                 self.allowed.discard(name)
                 pipeline.prepare(asset)
                 projects.update(asset, failed=None)
+                if tool == LOCAL_GPU:
+                    flux.stop(flux.BUSY)  # les deux ne tiennent pas ensemble sur la carte
                 with projects.writing:
                     ahead = [other for other in self.names if other == name or self.running(other)]
                     self._write([*ahead, *(other for other in self.names if other not in ahead)])

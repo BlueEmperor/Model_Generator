@@ -10,8 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
+from scipy.spatial.transform import Rotation
 
+import camera
 import config
 import jobs
 import migrate
@@ -38,7 +41,7 @@ class Base(unittest.TestCase):
         vars(config).update(
             PROJECTS_DIR=self.root / "Mes projets", PROJECTS_FILE=self.root / "projets.json", SETTINGS_FILE=self.root / "reglages.json",
             AGENT="codex", AGENT_MODEL="gpt-6.3-astra", AGENT_EFFORT="high",  # pas les réglages de l'utilisateur
-            PROPOSALS=4, TRELLIS_ON="colab", TRELLIS=config.TRELLIS | {"texture_size": 4096},
+            PROPOSALS=4, TRELLIS_ON="colab", RAW_MODEL="TRELLIS.2", TRELLIS=config.TRELLIS | {"texture_size": 4096},
         )
         silence = patch("builtins.print")
         silence.start()
@@ -237,6 +240,13 @@ class Projets(Base):
         for wrong in ({"name": "  "}, {"slug": "x"}, {"description": None}):
             with self.assertRaises(ValueError):
                 projects.edit(a, wrong)
+
+    def test_etape_finie_pendant_la_lecture(self):
+        """Une étape finit entre deux lectures du disque : la page la voit encore en cours, jamais la suivante bloquée par rien."""
+        _, root = self.project("Forge")
+        asset = self.asset(root)  # son héros est là, mais `live` a répondu juste avant
+        with patch("snapshot.live", return_value=(0, "stopped")):
+            self.assertEqual([step["status"] for step in self.seen(slug=asset.name)["asset"]["steps"]], ["stopped", "blocked", "blocked", "blocked"])
 
     def test_references(self):
         """Ajouter, réordonner, retirer : la page renvoie les adresses qu'elle a reçues, ou une nouvelle image."""
@@ -472,7 +482,8 @@ sys.path.insert(0, {code!r})
 import numpy as np
 from services import trellis_local
 image, out = map(Path, sys.argv[1:3])
-Path(__file__).with_name("demande").write_text(" ".join(sys.argv[3:]))
+with Path(__file__).with_name("demande").open("a") as file:
+    print(" ".join(sys.argv[3:]), file=file)
 if (image.parent / "carte_pleine").exists():
     sys.exit("ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate CUDA0 buffer")
 if (image.parent / "panne").exists():
@@ -491,6 +502,7 @@ class BrutLocal(Base):
     def setUp(self):
         super().setUp()
         config.TRELLIS_CLI, config.TRELLIS_WEIGHTS = self.root / "trellis" / "v" / "trellis-cli", self.root / "trellis" / "poids"
+        config.PIXAL3D_WEIGHTS = self.root / "trellis" / "poids_pixal3d"
         config.TRELLIS_WEIGHTS.mkdir(parents=True)
         config.TRELLIS_CLI.parent.mkdir()
         config.TRELLIS_CLI.write_text(FAKE_TRELLIS.format(python=sys.executable, code=str(config.CODE)))
@@ -516,6 +528,49 @@ class BrutLocal(Base):
         settings.write(self.a, {"where": "colab"})  # pour la prochaine fois : ce brut-ci vient toujours d'ici
         step = self.seen(slug=self.a.name)["asset"]["steps"][1]
         self.assertEqual((step["status"], step["tasks"], step["summary"]), ("done", ["TRELLIS.2", "Allègement"], "TRELLIS.2 · 800 faces"))
+
+    def test_pixal3d(self):
+        """TRELLIS.2 donne d'abord l'angle de vue ; Pixal3D calcule avec, et son brut est redressé."""
+        settings.write(self.a, {"raw": "Pixal3D", "quality": "1024_cascade"})
+        with self.assertRaisesRegex(RuntimeError, "Pixal3D n'est pas installé"):
+            trellis.run([self.a])
+        self.assertFalse(config.TRELLIS_CLI.with_name("demande").exists())  # rien n'a été calculé pour rien
+        config.PIXAL3D_WEIGHTS.mkdir()
+        self.assertEqual(self.seen(slug=self.a.name)["asset"]["steps"][1]["tasks"], ["Angle de vue", "Pixal3D", "Redressement"])
+        with patch.object(camera, "find", return_value=(21.456, np.eye(3), 0.95)), patch.object(trellis_local.Image, "open"):
+            trellis.run([self.a])
+        first, second = config.TRELLIS_CLI.with_name("demande").read_text().splitlines()
+        self.assertIn("--res 512 ", first)
+        self.assertNotIn("--fov", first)
+        self.assertRegex(second, "poids_pixal3d --res 1024 .*--model pixal3d --fov 21.46$")
+        settings.write(self.a, {"raw": "TRELLIS.2"})  # pour la prochaine fois : ce brut-ci vient toujours de Pixal3D
+        step = self.seen(slug=self.a.name)["asset"]["steps"][1]
+        self.assertEqual((step["tasks"][1], step["summary"]), ("Pixal3D", "Pixal3D · 800 faces"))
+        self.assertEqual(load_json(trellis.raw_glb(self.a).with_name("result.json"))["fov"], 21.5)
+
+    def test_camera(self):
+        """L'angle d'où un objet est vu se retrouve, et le même objet sorti de travers est remis droit."""
+        points, faces = [], []
+        for low, high in (((0, 0, 0), (1, 0.3, 0.5)), ((0, 0.3, 0), (0.3, 0.9, 0.2)), ((0.7, 0, 0.5), (0.9, 0.2, 1.1))):
+            corners = [[(low, high)[bit >> axis & 1][axis] for axis in range(3)] for bit in range(8)]
+            sides = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+            faces += [[len(points) + side[i] for i in turn] for side in sides for turn in ((0, 1, 2), (0, 2, 3))]
+            points += corners
+        points, faces, pose = np.array(points, float), np.array(faces), (35, 25, 0, np.log(25))
+        cloud, normals = camera._sample(points, faces)
+        pixel, near = camera._project(pose, cloud, 256)
+        order, image = np.argsort(near), np.zeros((256 * 256, 4), np.uint8)
+        light = 90 + 60 * normals @ camera._rotation(pose).T @ (0.3, 0.5, 0.8)
+        image[pixel[order]] = np.column_stack([light, light, light, np.full(len(light), 255)])[order]
+        fov, rotation, overlap = camera.find(points, faces, Image.fromarray(image.reshape(256, 256, 4)))
+        off = lambda one, two: np.degrees(np.arccos(np.clip((np.trace(one.T @ two) - 1) / 2, -1, 1)))
+        self.assertLess(off(rotation, camera._rotation(pose)), 2)
+        self.assertLess(abs(fov - 25), 5)
+        self.assertGreater(overlap, 0.94)
+        tilt = Rotation.from_euler("xyz", (3, -2, 2), degrees=True).as_matrix()
+        seen = camera._upright(points) @ (rotation @ tilt).T * 1.7
+        fixed = camera.straighten(np.stack([seen[:, 0], seen[:, 2], -seen[:, 1]], 1), faces, rotation, (points, faces))
+        np.testing.assert_allclose((fixed - fixed.mean(0)) / 1.7, points - points.mean(0), atol=0.02)
 
     def test_echecs(self):
         """L'objet reste à reprendre, sans rien laisser de lourd, et le message dit quoi faire."""

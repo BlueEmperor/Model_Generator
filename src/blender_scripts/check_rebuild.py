@@ -6,7 +6,6 @@ blender -b --factory-startup --python check_rebuild.py -- <build.py> <raw.glb> <
 
 import json
 import random
-import runpy
 import sys
 from collections import Counter
 from pathlib import Path
@@ -25,44 +24,19 @@ build, raw_glb, cameras_file, hero, folder, size = sys.argv[sys.argv.index("--")
 folder = Path(folder)
 
 
-def frozen_parts() -> list[bpy.types.Object]:
-    """Les maillages de la scène, modificateurs et transformations appliqués : ce qui est mesuré est ce qui est livré."""
-    graph = bpy.context.evaluated_depsgraph_get()
-    parts = []
-    for obj in [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.hide_render]:
-        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph)
-        mesh.transform(obj.matrix_world)
-        if obj.matrix_world.is_negative:
-            mesh.flip_normals()
-        if not mesh.polygons or not all(mesh.materials) or not mesh.materials:
-            raise SystemExit(f"Pièce « {obj.name} » : maillage vide ou sans matériau.")
-        name, obj.name = obj.name, "source"  # libère le nom de la pièce
-        parts.append(bpy.data.objects.new(name, mesh))
-    if not parts:
-        raise SystemExit("build.py n'a créé aucun maillage.")
-    for obj in [o for o in bpy.context.scene.objects if o != bpy.context.scene.camera]:
-        bpy.data.objects.remove(obj)
-    for part in parts:
-        bpy.context.scene.collection.objects.link(part)
-    bpy.context.view_layer.update()
-    return parts
-
-
 def paint_flat(parts: list[bpy.types.Object]) -> None:
     """Une seule texture d'aplats pour tout le modèle : chaque face pointe sur la couleur de son matériau."""
     materials = list(dict.fromkeys(m for part in parts for m in part.data.materials))
     image = bpy.data.images.new("couleurs", SWATCH * len(materials), SWATCH)
     row = []
     for material in materials:
-        shader = material.node_tree and material.node_tree.nodes.get("Principled BSDF")
-        if not shader or shader.inputs["Base Color"].is_linked:
-            raise SystemExit(f"Matériau « {material.name} » : une couleur unie dans « Base Color » du Principled BSDF est attendue.")
-        color = shader.inputs["Base Color"].default_value
+        socket = setup.base_color(material)
+        color = socket.default_value
         srgb = [12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in color[:3]]
         row += [*srgb, 1.0] * SWATCH
         texture = material.node_tree.nodes.new("ShaderNodeTexImage")
         texture.image = image
-        material.node_tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+        material.node_tree.links.new(texture.outputs["Color"], socket)
         material.node_tree.nodes.active = texture  # celle que montre le rendu Workbench
     image.pixels = row * SWATCH
     image.pack()
@@ -117,16 +91,9 @@ def render(name: str) -> None:
     setup.render(scene, folder / f"{name}.png")
 
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-runpy.run_path(build, run_name="__main__")
+hero_camera = setup.run_build(build, Path(cameras_file).parent)
 scene = bpy.context.scene
-bpy.context.view_layer.update()
-hero_camera = scene.camera
-if not hero_camera:
-    raise SystemExit("build.py doit définir scene.camera : la caméra placée comme celle du héros.")
-hero_camera.matrix_world, hero_camera.parent = hero_camera.matrix_world.copy(), None
-hero_camera.constraints.clear()
-parts = frozen_parts()
+parts = setup.frozen_parts()
 paint_flat(parts)
 
 for part in parts:

@@ -1,7 +1,7 @@
 'use strict'
 // La vraie pipeline, derrière server.py. demo.html charge data.js et demo.js à la place de ce fichier.
 const DEMO = false
-const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, held: null, limits: {} }
+const data = { agents: {}, envelope: '', machine: {}, projects: [], project: '', assets: [], asset: null, queue: [], paused: false, held: null, limits: {}, flux: { models: [], model: '', state: 'off', error: '' } }
 
 let shown = { project: '', asset: '' }, // ce que cette page affiche ; vides : la dernière sélection
   loaded = false,
@@ -34,11 +34,19 @@ async function refresh(now = false) {
   // Le détail de l'objet affiché remplace son résumé : la page le reconnaît dans la liste.
   const index = next.assets.findIndex((a) => a.slug === next.asset?.slug)
   if (index >= 0) next.assets[index] = next.asset
-  const same = loaded && !redraw && text({ ...data, ...next }) === text(data)
+  // Une image de plus ne doit pas reconstruire l’Atelier ou la Pipeline.
+  const same = loaded && !redraw && text({ ...data, ...next, flux:data.flux }) === text(data)
+  const fluxChanged = text(next.flux) !== text(data.flux)
   announce(next)
   Object.assign(data, next)
   shown = { project: data.project, asset: data.asset?.slug ?? '' }
-  if (same && !now) return
+  if (same && !now) {
+    if (fluxChanged) {
+      if (flux.page.isConnected) flux.sync()
+      else flux.leave()
+    }
+    return
+  }
   loaded = true
   redraw = false
   closeList() // une liste ouverte empêcherait de redessiner
@@ -140,14 +148,94 @@ async function attach({ references, file, changes, objects = [] }) {
   const lists = [references, file && [file], changes?.references, ...objects.map((one) => one.references)]
   for (const image of lists.flat()) {
     if (!image?.url.startsWith('blob:')) continue
-    const blob = await (await fetch(image.url)).blob()
-    image.url = await new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result)
-      reader.onerror = reject
-      reader.readAsDataURL(blob)
-    })
+    image.url = await dataURL(await (await fetch(image.url)).blob())
   }
+}
+const dataURL = (blob) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = reject
+    reader.readAsDataURL(blob)
+  })
+
+/** Les images de l'écran Flux, dessinées par services/flux.py. Hors de `send` : une image est longue, et les ordres ne doivent pas l'attendre. */
+const fluxServer = {
+  initial: [],
+  image: (name, favorite) => ({ url: 'feed/' + name, name, favorite }),
+  status: () => data.flux,
+  async load(model) {
+    const { error } = await post('fluxLoad', { model })
+    await refresh(true)
+    if (error) throw new Error(error)
+  },
+  async idle(minutes) {
+    const { error } = await post('fluxIdle', { minutes })
+    await refresh(true)
+    if (error) throw new Error(error)
+  },
+  async unload(instance = data.flux.instance, series) {
+    const { error } = await post('fluxUnload', { instance, series })
+    await refresh(true)
+    if (error) throw new Error(error)
+  },
+  async gallery(trash = false, after = "") {
+    const rows = await ask('feed', trash ? {details:1, trash:1} : {details:1, after})
+    return rows.map(({name, favorite, meta}) => ({...this.image(name, favorite), meta, trash,
+      url: 'feed/' + name + (trash ? '?trash=1' : '')}))
+  },
+  styles: () => ask('feed-styles', {}),
+  async saveStyle(content) {
+    const result = await post('fluxStyle', content)
+    if (result.error) throw new Error(result.error)
+    return result
+  },
+  collections: () => ask('feed-collections', {}),
+  async collection(content) {
+    const result = await post('fluxCollection', content)
+    if (result.error) throw new Error(result.error)
+    return result
+  },
+  async explore(name, enlarge) {
+    const result = await post(enlarge ? 'fluxUpscale' : 'fluxAnalyse', { name })
+    if (result.error) throw new Error(result.error)
+    return enlarge ? {...this.image(result.name, false), meta: result.meta} : result
+  },
+  pipeline: content => send('fluxHero', content),
+  async change(images, action) {
+    const { error } = await post('fluxImages', { names: images.map(item => item.name), action })
+    if (error) throw new Error(error)
+  },
+  async zip(images, trash) {
+    const response = await fetch('send/fluxZip', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({names: images.map(item => item.name), trash})
+    })
+    if (!response.ok) throw new Error((await response.json()).error)
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(await response.blob())
+    link.download = 'flux-' + images.length + '-images.zip'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  },
+  async series(action, content) {
+    const file = content.reference
+    if (file) content.reference = { name: file.name, url: await dataURL(file) }
+    turn++
+    const { error } = await post(action, content)
+    turn++
+    await refresh(true)
+    if (error) throw new Error(error)
+  },
+  async improve(prompt) {
+    const answer = await post('fluxPrompt', { prompt })
+    if (answer.error) throw new Error(answer.error)
+    return answer.prompt
+  },
+  async favorite({ name, favorite }) {
+    const { error } = await post('fluxFavorite', { name, favorite })
+    if (error) throw new Error(error)
+  },
 }
 
 /** Les limites de l'abonnement, si elles sont dépliées : relues toutes les 15 s, jamais deux lectures à la fois (chacune lance le CLI de l'agent). */

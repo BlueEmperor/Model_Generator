@@ -100,6 +100,8 @@ icons.Trash = '<path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-
 
 const CHOICES = { ideas: 'Idées avec Gemini', direct: 'Prompt direct', local: 'Cette machine', colab: 'Colab' }
 const COLAB_ONLY = ['gpu', 'texture', 'faces'] // sans effet sur un brut calculé ici
+const HINTS = { 'TRELLIS.2': 'Le plus propre', Pixal3D: 'Le plus fidèle au dessin' }
+const LOCAL_ONLY = ['raw'] // Colab ne calcule que TRELLIS.2
 function segments(key, label, options) {
   const agent = key === 'agent'
   const choices = options.map((value, i) => {
@@ -139,7 +141,7 @@ function field(key) {
     const choices = options.map((item) => {
       const text = item.replace('_cascade', ' · Cascade')
       const icon = key === 'model' ? ic('Image', 15) : key === 'gpu' ? ic('Cpu', 15) : ''
-      return { value: item, text, icon }
+      return { value: item, text, icon, hint: HINTS[item] }
     })
     input = listButton(key, label, value, choices, (item) => saveSettings({ [key]: item }))
   } else {
@@ -180,6 +182,7 @@ const HELP={
  count:'Nombre maximal d’images par série. Chaque essai consomme une génération Flow.',
  cut:'Isole le héros avant la 3D. Un modèle lourd peut dépasser la mémoire graphique.',
  where:'Cette machine : sans attente ni accord Drive, forme seule sans couleurs, et ta carte graphique est occupée pendant le calcul. Colab : GPU loué, avec texture, mais il faut parfois attendre longtemps.',
+ raw:'TRELLIS.2 : surfaces plus propres et objet bien droit, mais formes parfois éloignées du dessin. Pixal3D : proportions et pièces plus fidèles au dessin, mais bords plus bruités, et un peu plus long.',
  gpu:'Colab essaie les GPU dans cet ordre. Le premier disponible est retenu.',
  quality:'Une résolution élevée conserve davantage de petits volumes et demande plus de mémoire.',
  texture:'Taille de la texture du brut. La reconstruction utilise sa propre palette.',
@@ -226,7 +229,7 @@ function settingsGrid(i,locked=false){
  const a=data.asset,finished=a.steps[i].status==='done'
  const keys=[...(!i&&(revision||locked)?['mode']:[]),...STEP_UI[i].settings] // avant le premier départ, le mode est au-dessus de la description
  const local=(finished&&a.used?a.used:revision?.settings??a.settings).where==='local'
- const fields=keys.filter(key=>key in a.settings&&!(local&&COLAB_ONLY.includes(key))).map(key=>{
+ const fields=keys.filter(key=>key in a.settings&&!(local?COLAB_ONLY:LOCAL_ONLY).includes(key)).map(key=>{
   if(!locked&&!(key in frozen(i)))return field(key)
   const value=frozen(i)[key]??(finished&&a.used?a.used[key]??'Non renseigné':a.settings[key])
   const text=key==='agentModel'?modelName(value):['mode','where'].includes(key)?CHOICES[value]??value:key==='autoViews'?value?'Activée':'Désactivée':value

@@ -5,7 +5,7 @@ D'une idée en mots à un modèle 3D propre : un programme Python local, piloté
 | Étape | Ce qu'elle fait | Outils |
 |---|---|---|
 | 1. Héros 2D | invente des idées, les dessine, détoure l'image choisie | Antigravity (`agy`), Google Flow dans Chrome, carte graphique |
-| 2. Brut 3D | transforme l'image en maillage | TRELLIS.2, sur cette machine ou sur Colab |
+| 2. Brut 3D | transforme l'image en maillage | TRELLIS.2 ou Pixal3D sur cette machine, ou TRELLIS.2 sur Colab |
 | 3. Vues de détail | rend six vues du brut et les fait repeindre | Blender, Google Flow |
 | 4. Reconstruction | un agent réécrit l'objet proprement dans Blender | Codex, Claude ou Antigravity, dans un bac à sable |
 
@@ -131,6 +131,12 @@ Les poids (5,2 Go). Prends bien ceux de `q8/` : ceux de `q4/` abîment les surfa
 
 ```bash
 curl -fL --remote-name-all --output-dir ~/.local/share/trellis.cpp/poids "https://huggingface.co/ilintar/trellis2-gguf/resolve/main/q8/{dinov3,ss_flow,ss_dec,shape_flow_512,shape_flow_1024,shape_dec}.gguf"
+```
+
+Facultatif : Pixal3D (4,2 Go de plus), moins propre mais plus fidèle au dessin. Il se sert aussi des poids de TRELLIS.2.
+
+```bash
+mkdir -p ~/.local/share/trellis.cpp/poids_pixal3d && cd ~/.local/share/trellis.cpp/poids_pixal3d && for f in ss_flow shape_flow_512 shape_flow_1024; do curl -fL -o pixal3d_$f.gguf https://huggingface.co/raven38/pixal3d-sv-q8_0-v1/resolve/main/pixal3d_${f}_sv.gguf; done && curl -fLO https://huggingface.co/raven38/pixal3d-sv-q8_0-v1/resolve/main/pixal3d_naf.gguf && ln -s ../poids/{dinov3,ss_dec,shape_dec}.gguf .
 ```
 
 #### Sur Colab

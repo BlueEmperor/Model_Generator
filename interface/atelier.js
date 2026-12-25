@@ -19,10 +19,11 @@ function curve() {
  ${dots.join('')}</svg>`
 }
 function critiqueSummary() {
-  const { critiques, report } = data.asset
+  const { critiques, defects, report } = data.asset
   const entry = (action, icon, label) => btn(action, '', `<span>${ic(icon, 18)} ${label}</span>${ic('ArrowUpRight', 17)}`, 'review')
-  const list = critiques.length ? entry('critique', 'MessageSquareText', plural(critiques.length, 'critique reçue', 'critiques reçues')) : '<p>Aucune critique pour l’instant.</p>'
-  return list + (report ? entry('report', 'FileText', 'Rapport de l’agent') : '')
+  const list = critiques.length ? entry('critique', 'MessageSquareText', plural(critiques.length, 'critique reçue', 'critiques reçues')) : ''
+  const followed = defects.length ? entry('critique', defects.some((defect) => defect.open) ? 'TriangleAlert' : 'CircleCheck', defectSummary()) : ''
+  return (list + followed || '<p>Aucune critique pour l’instant.</p>') + (report ? entry('report', 'FileText', 'Rapport de l’agent') : '')
 }
 function atelier() {
   const { run, passes } = data.asset

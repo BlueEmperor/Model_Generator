@@ -4,6 +4,7 @@ Exécute rebuild/build.py dans Blender et range le résultat dans rebuild/passes
 """
 
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -15,13 +16,32 @@ from services import blender
 from steps import grid, trellis
 
 SCRIPT = config.CODE / "blender_scripts" / "check_rebuild.py"
-MEMORY = ["notes.md", "critique_1.md", "critique_2.md"]  # ce que l'agent écrit pour lui-même
+MEMORY = ["notes.md", "defauts.md", "critique_[0-9].md"]  # ce que l'agent et ses critiques écrivent, en motifs
 PANEL = 1000  # largeur d'un panneau de planche, en pixels
 CAPTION = 50
 
 
 def passes(asset: Path) -> list[Path]:
     return sorted((asset / "rebuild" / "passes").glob("[0-9][0-9][0-9]"))
+
+
+def defects(folder: Path) -> list[dict]:
+    """La liste suivie dans defauts.md. Une IA l'écrit : une ligne illisible est ignorée, jamais refusée."""
+    path, found = folder / "defauts.md", []
+    if not path.is_file():
+        return found
+    for line in path.read_text(errors="replace").splitlines():
+        line = line.replace("**", "").replace("\\|", "|").strip()
+        cells = [cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")]
+        number = re.search("[0-9]{1,6}", cells[0])
+        if not line.startswith("|") or len(cells) < 5 or not number:
+            continue
+        priority, state = re.search("[1-3]", cells[1]), cells[-1].strip("*_` ")
+        found.append({
+            "number": int(number[0]), "priority": int(priority[0]) if priority else 1, "zone": cells[2].strip("*_` "),
+            "expected": " | ".join(cells[3:-1]), "state": state, "open": not state.lower().startswith(("écarté", "corrigé")),
+        })
+    return found
 
 
 def check(asset: Path) -> Path:
@@ -33,9 +53,9 @@ def check(asset: Path) -> Path:
     shutil.rmtree(partial, ignore_errors=True)
     partial.mkdir(parents=True)
     shutil.copyfile(build, partial / "build.py")
-    for name in MEMORY:  # l'état du travail à cette passe, pour pouvoir en repartir (steps/rebuild.py)
-        if (build.parent / name).is_file():
-            shutil.copyfile(build.parent / name, partial / name)
+    for pattern in MEMORY:  # l'état du travail à cette passe, pour pouvoir en repartir (steps/rebuild.py)
+        for path in build.parent.glob(pattern):
+            shutil.copyfile(path, partial / path.name)
     with Image.open(views / "clay_front.png") as image:
         size = image.width  # celle des rendus argile à comparer, même si le réglage a changé depuis
     blender.run(SCRIPT, build, trellis.raw_glb(asset), views / "cameras.json", asset / "hero.png", partial, size)

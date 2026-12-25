@@ -20,7 +20,7 @@ PIXELS = (1024, 2048, 4096)
 USED = {
     "ideas": ["PROMPT_MODE", "IMAGE_MODEL", "PROPOSALS"],
     "cutout": ["CUTOUT_MODEL"],
-    "trellis": ["TRELLIS_ON", "COLAB_GPUS", "TRELLIS"],
+    "trellis": ["TRELLIS_ON", "RAW_MODEL", "COLAB_GPUS", "TRELLIS"],
     "clay": ["CLAY_SIZE"],
     "views": ["IMAGE_MODEL"],
     "pick_views": ["VIEW_MIN_IOU", "AUTO_VIEWS"],
@@ -55,7 +55,7 @@ def form(values: dict) -> dict:
     """Les valeurs de config.py présentes dans `values`, sous leur nom et leur forme dans la page."""
     flat = values | values.get("TRELLIS", {})
     if "TRELLIS" in values:
-        flat = {"TRELLIS_ON": "colab"} | flat  # un brut d'avant ce réglage
+        flat = {"TRELLIS_ON": "colab", "RAW_MODEL": "TRELLIS.2"} | flat  # un brut d'avant ces réglages
     shapes = {"gpu": " → ".join, "texture": str, "clay": str, "agent": AGENTS.__getitem__}
     return {key: shapes.get(key, lambda value: value)(flat[name]) for key, (name, _) in FIELDS.items() if name in flat}
 
@@ -179,6 +179,7 @@ FIELDS = {
     "count": ("PROPOSALS", _number(1, 8)),
     "cut": ("CUTOUT_MODEL", _text),
     "where": ("TRELLIS_ON", _choice(("local", "colab"))),
+    "raw": ("RAW_MODEL", _choice(config.RAW_MODELS)),
     "gpu": ("COLAB_GPUS", _gpus),
     "texture": ("texture_size", _choice(PIXELS, int)),
     "faces": ("decimation_target", _number(1000, 5_000_000)),

@@ -27,7 +27,7 @@ const states = {
  draft:[0,'draft'], ready:[0,'ready'], login:[0,'waiting',1,'login'], hero:[0,'waiting',2,'hero'],
  queued:[1,'queued'], raw:[1,'running',3], drive:[1,'waiting',2,'drive'], stopped:[1,'stopped',3],
  stopping:[1,'stopping',3], front:[2,'waiting',1,'front'], paint:[2,'running',2], views:[2,'waiting',3,'views'],
- error:[2,'error',2], rebuild:[3,'running',4], done:[3,'done',5],
+ error:[2,'error',2], rebuild:[3,'running',5], done:[3,'done',6],
 }
 // Comme TOOLS (pipeline.py) et PARALLEL (config.py), sans Gemini : ici, les idées et les images ne font qu’un.
 const PARALLEL={Flow:1,'GPU local':1,Colab:1,Blender:3,Agent:1}
@@ -58,7 +58,7 @@ function stage(a,i,status,finished=0,question){
    s.reason=reason(a)
    data.queue.push(a.slug)
  }
- if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':a.settings.where==='local'?'TRELLIS.2':'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
+ if(status==='done') s.summary=[imported(0,a)?'Image importée':`${a.heroes.length} propositions · Héros ${pad(a.run.hero)}`,a.run.raw?'GLB importé':a.settings.where==='local'?a.settings.raw:'TRELLIS.2 · Texture '+(+a.settings.texture/1024)+'K','6 vues validées','Passe '+pad(a.run.pass,3)][i]
  if(status==='error'){
    s.message='Flow est resté inaccessible pendant 5 min. Reconnecte-toi à Google. Les rendus argile sont conservés.'
    log(a,s.message,'Flow','error')
@@ -76,7 +76,7 @@ function sample(name,state,thumb=null,extra={}){
  if(!i) a.run.hero=null
  else if(thumb) a.run.hero=Number(thumb.slice(1))
  if(i<3){
-   Object.assign(a,{passes:[],critiques:[],report:null,events:a.events.slice([12,10,8][i])})
+   Object.assign(a,{passes:[],critiques:[],defects:[],report:null,events:a.events.slice([13,11,9][i])})
    Object.assign(a.run,{model:false,pass:0,gpu:i===1&&finished>=2?'L4':null,started:null})
    if(question!=='views') a.views=state==='paint'?a.views.slice(0,3):[]
  }
@@ -98,8 +98,8 @@ function becomeGroup(a){
 function archive(a,step){
  const steps=[0,1,2,3].filter(i=>i>=step&&(a.steps[i].status==='done'||i===3&&a.run.pass))
  if(!steps.length)return
- const {passes,critiques,report,views,thumb,heroes,series,description,references,run}=a
- const state=structuredClone({steps:a.steps,passes,critiques,report,views,thumb,heroes,series,description,references,run})
+ const {passes,critiques,defects,report,views,thumb,heroes,series,description,references,run}=a
+ const state=structuredClone({steps:a.steps,passes,critiques,defects,report,views,thumb,heroes,series,description,references,run})
  if(state.steps[3].status==='running')state.steps[3].status='stopped'
  archives.set(a,[{id:'reprise_'+pad(++serial),date:Date.now()/1000,steps,gallery:!step,passes:passes.length,score:passes.at(-1)?.score??null,model:run.model,used:{...a.settings},picture:imageURL(run.pass?'r'+run.pass:a.thumb,a),blocker:null,state},...archives.get(a)??[]])
 }
@@ -187,7 +187,7 @@ function settle(a,i){
 }
 /** Les tâches du brut suivent l’endroit où il est calculé. */
 function place(a){
- a.steps[1].tasks=a.settings.where==='local'?['TRELLIS.2','Allègement']:[...EXAMPLE.steps[1].tasks]
+ a.steps[1].tasks=a.settings.where!=='local'?[...EXAMPLE.steps[1].tasks]:a.settings.raw==='Pixal3D'?['Angle de vue','Pixal3D','Redressement']:['TRELLIS.2','Allègement']
 }
 function compute(a,i,op){
  stage(a,i,'running',op)
@@ -202,7 +202,7 @@ function compute(a,i,op){
    else stage(a,2,'waiting',3,'views')
  })
  if(i===3)later(a,()=>{
-   for(const k of ['passes','critiques','report']) a[k]=structuredClone(EXAMPLE[k])
+   for(const k of ['passes','critiques','defects','report']) a[k]=structuredClone(EXAMPLE[k])
    a.run.pass=7
    finish(a,3)
  },5000)
@@ -243,7 +243,7 @@ function resetFrom(a,i){
  if(i<=1)a.run.gpu=a.run.raw=null
  if(i<=2){a.views=[];a.run.front=null}
  Object.assign(a.run,{pass:0,model:false})
- Object.assign(a,{passes:[],report:null,critiques:[]})
+ Object.assign(a,{passes:[],report:null,critiques:[],defects:[]})
  if(liveStep(a)===i)stage(a,i,i||a.description.trim()?'ready':'draft')
 }
 function draw(a){
@@ -357,7 +357,7 @@ const replies={
   if(step===0)copy.heroes=copy.series=[]
  },
  // settings : changes contient uniquement les champs modifiés de l’objet.
- settings(a,{changes}){Object.assign(a.settings,changes);if(changes.where)place(a)},
+ settings(a,{changes}){Object.assign(a.settings,changes);if(changes.where||changes.raw)place(a)},
  // machine : changes contient les préférences partagées.
  machine(a,{changes}){Object.assign(data.machine,changes)},
  // auto : step (1 à 3), enabled (booléen), sans départ rétroactif.
@@ -486,6 +486,7 @@ const replies={
 function truncate(a,pass){
  a.passes.length=pass
  a.critiques=a.critiques.filter(c=>c.pass<pass)
+ if(!a.critiques.length)a.defects=[] // la première critique crée la liste
  Object.assign(a.run,{pass,model:false})
  a.report=null
  a.version++

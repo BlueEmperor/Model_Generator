@@ -1,4 +1,4 @@
-"""Étape 2 : le brut 3D. TRELLIS.2 tourne sur cette machine, ou sur Colab : le héros détouré part alors sur Drive, et raw.glb en revient."""
+"""Étape 2 : le brut 3D. TRELLIS.2 ou Pixal3D tourne sur cette machine, ou TRELLIS.2 sur Colab : le héros détouré part alors sur Drive, et raw.glb en revient."""
 
 import hashlib
 import json
@@ -71,16 +71,17 @@ def run(assets: list[Path]) -> None:
 
 def _compute_here(asset: Path) -> None:
     (asset / "trellis").mkdir(exist_ok=True)  # vide : le calcul a commencé (snapshot.py)
-    partial, quality, start = asset / "trellis.tmp", setting(asset, "TRELLIS")["pipeline_type"], time.monotonic()
+    partial, start = asset / "trellis.tmp", time.monotonic()
+    quality, model = setting(asset, "TRELLIS")["pipeline_type"], setting(asset, "RAW_MODEL")
     shutil.rmtree(partial, ignore_errors=True)
     (partial / "local").mkdir(parents=True)
-    link.event("GPU local", "TRELLIS.2 calcule sur cette machine, 4 à 10 min d'habitude", asset)
+    link.event("GPU local", f"{model} calcule sur cette machine, 4 à 10 min d'habitude", asset)
     try:
-        faces = trellis_local.generate(asset / "hero_cut.png", partial / "raw.glb", quality)
+        about = trellis_local.generate(asset / "hero_cut.png", partial / "raw.glb", quality, model)
         (partial / "raw.glb").rename(partial / "local" / "raw.glb")
         save_json({
             "asset_slug": asset.name, "status": "ok", "gpu_name": "cette machine", "seed": config.TRELLIS_SEED,
-            "pipeline_type": quality, "face_count": faces, "duration_s": round(time.monotonic() - start, 1),
+            "pipeline_type": quality, **about, "duration_s": round(time.monotonic() - start, 1),
         }, partial / "local" / "result.json")
         (partial / "local").rename(asset / "trellis" / "local")
     finally:

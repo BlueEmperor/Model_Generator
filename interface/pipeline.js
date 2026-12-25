@@ -24,9 +24,9 @@ function imported(i,a=data.asset){
  if(!i)return a.series.find(s=>s.id===a.heroes.find(h=>h.number===a.run.hero)?.series)?.file
 }
 function summary(i,settings=data.asset.settings){
- const {mode,model,count,where,gpu,quality,texture,clay,iou,agent,agentModel,effort}=settings
+ const {mode,model,count,where,raw,gpu,quality,texture,clay,iou,agent,agentModel,effort}=settings
  return [mode==='direct'?`Prompt direct · ${count} × ${model}`:`Gemini · ${count} × ${model}`,
- where==='local'?`Cette machine · ${quality.split('_')[0]}`:`${gpu} · ${quality.split('_')[0]} · Texture ${+texture/1024}K`,
+ where==='local'?`${raw} · Cette machine · ${quality.split('_')[0]}`:`${gpu} · ${quality.split('_')[0]} · Texture ${+texture/1024}K`,
  `Argile ${+clay/1024}K · Seuil ${ratio(iou)}`,
  `${agent} · ${modelName(agentModel)} · ${effort}`][i]
 }
@@ -37,13 +37,13 @@ function taskList(s){
  }).join('')}</div>`
 }
 function resultPanel(){
- const {passes,run,report,critiques}=data.asset,p=passes[run.pass-1]
+ const {passes,run,report,critiques,defects}=data.asset,p=passes[run.pass-1]
  if(!p)return `<p>${NO_PASS}</p>`
  return `<div class="actbody">
  <div class="viewport"><div class="floor"></div>${pic('r'+run.pass,'Dernier rendu')}${axes}
  ${btn(run.model?'viewer':'viewer-'+run.pass,'Box','Vue 3D','overlay')}${btn('image-r'+run.pass,'Maximize2','','overlay expand','Agrandir')}</div>
  <div class="metrics"><h4>Dernière passe · ${pad(run.pass,3)}</h4><strong>${percent(p.score)}</strong><p>de recouvrement · ${integer(p.triangles)} triangles</p>
- <div class="row">${critiques.length?btn('critique','MessageSquareText',plural(critiques.length,'critique','critiques')):''}${report?btn('report','FileText','Rapport'):''}</div>
+ <div class="row">${critiques.length||defects.length?btn('critique','MessageSquareText',critiques.length?plural(critiques.length,'critique','critiques'):defectSummary()):''}${report?btn('report','FileText','Rapport'):''}</div>
  ${btn('atelier','Columns2','Ouvrir l’Atelier','border')}</div></div>`
 }
 function mainAction(i){
