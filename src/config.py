@@ -14,7 +14,7 @@ PORT = 8765  # de l'interface, sur cette machine seulement
 NOTIFICATIONS = False  # du navigateur, quand un objet attend, échoue ou se termine
 
 # Combien d'objets peuvent se servir du même outil en même temps. Qui se sert de quoi : TOOLS, dans pipeline.py.
-# Agent : 3 est prévu, après un essai réel (voir « Essais réels » dans notes/ameliorations.md).
+# Pourquoi ces limites : notes/decisions.md.
 PARALLEL = {"Gemini": 3, "Flow": 1, "GPU local": 1, "Colab": 1, "Blender": 3, "Agent": 1}
 
 # --- Étape 1 : héros 2D (idées par Antigravity, images par Google Flow) ---

@@ -20,7 +20,11 @@ D'une idée en mots à un modèle 3D propre : un programme Python local, piloté
 
 ## Tests
 
-`uv run tests/lancer.py` (environ 35 s, n'affiche que les échecs), ou avec des mots pour n'en lancer qu'une partie : `uv run tests/lancer.py colab test_file`. Toujours par ce lanceur. Un comportement se teste contre le vrai serveur (`test_serveur.py`), pas contre `demo.js`.
+- Seules des notes changent, ou il s'agit d'une question : aucun test.
+- Pendant le travail : seulement ceux du sujet touché, avec des mots de leur nom (`uv run tests/lancer.py colab test_file`), 1 à 10 s.
+- Avant un commit qui touche au code : la suite complète, une seule fois, `uv run tests/lancer.py` (environ 45 s).
+
+Toujours par ce lanceur, qui n'affiche que les échecs. Un comportement se teste contre le vrai serveur (`test_serveur.py`), pas contre `demo.js`.
 
 ## Règles
 

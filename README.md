@@ -43,10 +43,8 @@ Rouvre le terminal ensuite, pour que `~/.local/bin` soit dans le `PATH`.
 
 ### 2. Le programme
 
-Le dépôt est privé : git demande un compte GitHub qui y a accès.
-
 ```bash
-git clone -b refonte-interface https://github.com/BlueEmperor/Model_Generator.git
+git clone https://github.com/BlueEmperor/Model_Generator.git
 ```
 
 ```bash
@@ -209,4 +207,4 @@ Environ 40 s. Ces tests se servent de Chrome et de Blender, mais jamais de Flow,
 - `donnees/` : les réglages et la liste des projets de cette machine, hors de git.
 - `src/config.py` : toutes les valeurs par défaut, dont les chemins ci-dessus.
 
-Pour comprendre le code : [notes/PIPELINE_EXPLIQUE.md](notes/PIPELINE_EXPLIQUE.md), puis [notes/fonctionnement.md](notes/fonctionnement.md).
+Pour comprendre le code : [notes/fonctionnement.md](notes/fonctionnement.md).
